@@ -7,6 +7,7 @@ import {
   publicAttempt,
   receipt,
   uuid,
+  validOrder,
   recordReturn,
   RETURN_URI,
   verifyPaymentStatus,
@@ -112,6 +113,19 @@ export async function returnPayment(req, res) {
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).send(html("Method not allowed."));
+  }
+  const orders = new URL(req.url, "https://callback.invalid").searchParams.getAll("orderId");
+  if (orders.length === 1 && validOrder(orders[0])) {
+    try {
+      const { data } = await database().from("EV_DfccilDemoOrders")
+        .select("id").eq("order_id", orders[0]).maybeSingle();
+      if (data) return res.status(200).send(html(
+        "Return to EV-CMS to verify your payment and start simulated charging.",
+        "in.dfccil.evcms://payments/prepaid/return",
+      ));
+    } catch {
+      // Older deployments without the prepaid ledger still serve the existing return flow.
+    }
   }
   try {
     const result = await recordReturn(req.url, new AttemptStore(database()));

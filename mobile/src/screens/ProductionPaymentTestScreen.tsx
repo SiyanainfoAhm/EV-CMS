@@ -16,18 +16,17 @@ export default function ProductionPaymentTestScreen({ navigation }: Props) {
   const [attempt, setAttempt] = useState<DfccilPaymentAttempt | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const [diagnostics, setDiagnostics] = useState("");
   const [statusReady, setStatusReady] = useState(false);
   const [lastStatusRefresh, setLastStatusRefresh] = useState<Date | null>(null);
   const inFlight = useRef(false);
   const storageKey = `dfccil-real-test:${requireUserId()}`;
   const historyKey = `${storageKey}:history`;
-  const call = useCallback(async (action: "create" | "retry" | "repeat" | "status" | "diagnose", confirmNoExistingOrder = false) => {
+  const call = useCallback(async (action: "create" | "retry" | "repeat" | "status", confirmNoExistingOrder = false) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true); setError("");
     if (action === "status" || action === "retry" || action === "repeat") setStatusReady(false);
-    if (action !== "diagnose") setLastStatusRefresh(null);
+    setLastStatusRefresh(null);
     try {
       const raw = await AsyncStorage.getItem(storageKey);
       const saved = raw ? JSON.parse(raw) as { reference: string; phase: string } : null;
@@ -49,12 +48,6 @@ export default function ProductionPaymentTestScreen({ navigation }: Props) {
         if (!response.ok) throw new Error(result.error || "Payment request failed");
         return result;
       };
-      if (action === "diagnose") {
-        const result = await send("diagnose");
-        const d = result.diagnostics;
-        setDiagnostics(d.httpStatus ? `Gateway connectivity: HTTP ${d.httpStatus} (${d.contentType}). This read-only check used an invalid reference; it does not recover or create a payment order.` : `Gateway connectivity: ${d.category} (${d.code}). No order was created by this check.`);
-        return;
-      }
       if (action === "create") {
         if (saved) throw new Error("A test request already exists on this device. Refresh its status; do not create another order.");
         const prepared = await send("prepare");
@@ -131,8 +124,6 @@ export default function ProductionPaymentTestScreen({ navigation }: Props) {
     {lastStatusRefresh ? <Text accessibilityLiveRegion="polite">
       Status refreshed at {lastStatusRefresh.toLocaleTimeString()}.
     </Text> : null}
-    <AppButton title="Check gateway connection (no payment)" disabled={busy} onPress={() => { void call("diagnose"); }} variant="outline" />
-    {diagnostics ? <Text selectable>{diagnostics}</Text> : null}
     <Text>This device retains one signed test reference for this account for up to 7 days. Do not clear app data or switch devices during the test. The payment test does not use a database ledger.</Text>
   </ScrollView>;
 }

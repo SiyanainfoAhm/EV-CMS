@@ -1,3 +1,4 @@
+import { demoOperation } from "../server/payments/prepaid-demo.js";
 import { authenticate, bearer, database } from '../server/sso/sessions.js';
 import { AccessDenied, secureQuery, secureWrite } from '../server/sso/data-policy.js';
 
@@ -123,6 +124,8 @@ export async function dataRequest(body, auth, db = database()) {
     return new Response(JSON.stringify({ success: true }), { status: 200 });
   }
   if (body.action === 'gateway') return gatewayOperation(body, auth, db);
+  if (body.action === 'dfccil-prepaid' && body.demo === true)
+    return Response.json(await demoOperation(body, auth, db));
   const method = body.method;
   if (!['GET','HEAD','POST','PATCH','PUT','DELETE'].includes(method) || typeof body.path !== 'string') throw new AccessDenied('Invalid request');
   let path = body.path; let payload = body.payload;
