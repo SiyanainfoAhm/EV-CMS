@@ -55,9 +55,19 @@ async function ownedCheckout(input, auth, key, getDb) {
       throw new PaymentError("Checkout reference does not belong to this account.", 403);
     return openableOrder(row);
   }
-  if (input.kind !== "bill" || !uuid.test(input.attemptId || ""))
+  if (!uuid.test(input.attemptId || "") || !["bill", "prepaid"].includes(input.kind))
     throw new PaymentError("Invalid checkout reference.");
-  return openableOrder(await new AttemptStore(getDb()).latest(auth, { attemptId: input.attemptId }));
+  const db = getDb();
+  if (input.kind === "bill")
+    return openableOrder(await new AttemptStore(db).latest(auth, { attemptId: input.attemptId }));
+  const { data, error } = await db.from("EV_DfccilDemoOrders").select("*")
+    .eq("id", input.attemptId).eq("user_id", auth.user.id).eq("virtual_id", auth.claims.virtualId).maybeSingle();
+  if (error) throw new PaymentError("Prepaid checkout is unavailable right now.", 503);
+  return openableOrder(data ? {
+    ...data,
+    resolution: data.payment_state === "pending" ? "open" : data.payment_state,
+    gateway_status: data.reported_status,
+  } : null);
 }
 
 export function checkoutHandoffHandler({

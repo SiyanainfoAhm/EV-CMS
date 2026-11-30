@@ -1,3 +1,4 @@
+import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
@@ -20,6 +21,7 @@ import * as chargerService from "../services/chargerService";
 import * as chargingService from "../services/chargingService";
 import * as tariffService from "../services/tariffService";
 import { useAuth } from "../context/AuthContext";
+import { dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
 import { isMobileEndUser } from "../utils/rfpRoles";
 import { showChargingErrorAlert } from "../utils/chargingErrors";
 import { useSupabaseRealtime } from "../hooks/useSupabaseRealtime";
@@ -54,7 +56,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [limitPromptVisible, setLimitPromptVisible] = useState(false);
+  const [limitPrompt, setLimitPrompt] = useState<"charging" | "demo" | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -106,9 +108,13 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
     return getChargerDisplayName(charger);
   }, [charger, t]);
 
-  const openSessionLimitPrompt = () => {
+  const openSessionLimitPrompt = (mode: "charging" | "demo") => {
     if (!charger || !selectedConnector) {
-      Alert.alert(t("common.error"), t("charger.selectConnector"));
+      Alert.alert(t("common.error"), "Select a gun to continue.");
+      return;
+    }
+    if (mode === "demo") {
+      setLimitPrompt(mode);
       return;
     }
     if (!chargerService.canStartCharging(charger)) {
@@ -136,12 +142,23 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
       );
       return;
     }
-    setLimitPromptVisible(true);
+    setLimitPrompt(mode);
   };
 
   const startCharging = async (result: PrepaidPlanResult) => {
     if (!charger || !selectedConnector || !user) return;
-    setLimitPromptVisible(false);
+    setLimitPrompt(null);
+    if (limitPrompt === "demo") {
+      navigation.navigate("PrepaidCharging", {
+        chargerId: charger.id,
+        connectorId: selectedConnector.connectorId,
+        planId: result.plan?.id ?? null,
+        amount: result.calculation.totalAmount,
+        requestId: randomUUID(),
+        demo: { planMode: result.mode, planValue: result.selectedValue },
+      });
+      return;
+    }
     setBusy(true);
     try {
       await chargingService.startChargingWithSessionLimit({
@@ -212,7 +229,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
                 </View>
                 <View style={styles.infoChip}>
                   <Text style={styles.infoChipText}>
-                    {charger.connectors.length} connector
+                    {charger.connectors.length} gun
                     {charger.connectors.length === 1 ? "" : "s"}
                   </Text>
                 </View>
@@ -227,7 +244,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
                   onPress={() => setTab(key)}
                 >
                   <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>
-                    {key === "connectors" ? "Connectors" : "Details"}
+                    {key === "connectors" ? "Guns" : "Details"}
                   </Text>
                 </Pressable>
               ))}
@@ -258,7 +275,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
               </View>
             )}
 
-            {__DEV__ ? (
+            {dfccilPaymentTestEnabled ? (
               <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
                 <AppButton
                   title="Test real DFCCIL payment · ₹1"
@@ -266,15 +283,12 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
                   disabled={busy}
                   variant="outline"
                 />
-                <AppButton
-                  title="Test mock payment (temporary)"
-                  onPress={() => navigation.navigate("MockPayment")}
-                  disabled={busy}
+                {canCharge ? <AppButton
+                  title="Demo prepaid charging"
+                  onPress={() => openSessionLimitPrompt("demo")}
+                  disabled={!ctaEnabled}
                   variant="outline"
-                />
-                <Text style={styles.placeholderBody}>
-                  Test success, failure, cancellation and pending status without a charging bill or real payment.
-                </Text>
+                /> : null}
               </View>
             ) : null}
             {!canCharge ? <AdminNoticeBanner /> : null}
@@ -291,8 +305,8 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
       {charger ? (
         <View style={styles.stickyBar}>
           <AppButton
-            title={selectedConnector ? t("charger.startCharging") : "Select a connector"}
-            onPress={openSessionLimitPrompt}
+            title={selectedConnector ? t("charger.startCharging") : "Select a gun"}
+            onPress={() => openSessionLimitPrompt("charging")}
             loading={busy}
             disabled={!ctaEnabled}
           />
@@ -300,9 +314,10 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
       ) : null}
 
       <ChargePricePrompt
-        visible={limitPromptVisible && Boolean(charger && selectedConnector)}
+        visible={limitPrompt !== null && Boolean(charger && selectedConnector)}
+        demo={limitPrompt === "demo"}
         charger={charger ?? null}
-        onCancel={() => setLimitPromptVisible(false)}
+        onCancel={() => setLimitPrompt(null)}
         onConfirm={startCharging}
       />
     </View>

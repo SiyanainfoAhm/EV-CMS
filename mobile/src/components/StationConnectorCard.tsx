@@ -56,7 +56,7 @@ export default function StationConnectorCard({
     >
       <View style={styles.row}>
         <View style={styles.flex}>
-          <Text style={styles.title}>Connector {connector.connectorId}</Text>
+          <Text style={styles.title}>Gun {connector.connectorId}</Text>
           <Text style={styles.plug}>{plug}</Text>
         </View>
         <View style={[styles.chip, { backgroundColor: statusBg }]}>

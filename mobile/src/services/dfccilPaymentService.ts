@@ -98,7 +98,7 @@ export function returnedAttempt(url: string): string | null {
   }
 }
 export async function openDfccilCheckout(
-  input: { kind: "bill"; attemptId: string } | { kind: "test"; reference: string },
+  input: { kind: "bill" | "prepaid"; attemptId: string } | { kind: "test"; reference: string },
   returnUri: string,
 ): Promise<void> {
   const response = await request("checkout", input);

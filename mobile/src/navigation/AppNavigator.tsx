@@ -1,3 +1,5 @@
+import { dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
+import PrepaidChargingScreen from "../screens/PrepaidChargingScreen";
 import ProductionPaymentTestScreen from "../screens/ProductionPaymentTestScreen";
 import { ActivityIndicator, View, StyleSheet } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -40,6 +42,7 @@ export type RootStackParamList = {
   DfccilPayment: { attemptId: string };
   MockPayment: undefined;
   ProductionPaymentTest: undefined;
+  PrepaidCharging: { chargerId: string; connectorId: number; planId: string | null; amount: number; requestId: string; demo: { planMode: "amount" | "time"; planValue: number } };
   SessionPaymentStatus: {
     sessionId: string;
     paymentId: string;
@@ -88,7 +91,8 @@ function MainStack() {
       <Stack.Screen name="SessionSummary" component={SessionSummaryScreen} />
       <Stack.Screen name="SessionHistory" component={SessionHistoryScreen} />
       <Stack.Screen name="PaymentHistory" component={PaymentHistoryScreen} />
-      {__DEV__ ? <Stack.Screen name="ProductionPaymentTest" component={ProductionPaymentTestScreen} /> : null}
+      {dfccilPaymentTestEnabled ? <Stack.Screen name="PrepaidCharging" component={PrepaidChargingScreen} /> : null}
+      {dfccilPaymentTestEnabled ? <Stack.Screen name="ProductionPaymentTest" component={ProductionPaymentTestScreen} /> : null}
       {__DEV__ ? <Stack.Screen name="MockPayment" component={MockPaymentScreen} /> : null}
       <Stack.Screen name="DfccilPayment" component={DfccilPaymentScreen} />
       <Stack.Screen name="SessionPaymentStatus" component={SessionPaymentStatusScreen} />
