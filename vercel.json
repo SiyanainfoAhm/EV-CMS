@@ -12,6 +12,10 @@
   "installCommand": "npm ci",
   "rewrites": [
     {
+      "source": "/api/payments/dfccil/checkout",
+      "destination": "/api/payments/dfccil/config?checkoutHandoff=1"
+    },
+    {
       "source": "/api/payments/production-test",
       "destination": "/api/payments/dfccil/config?paymentTest=production"
     },

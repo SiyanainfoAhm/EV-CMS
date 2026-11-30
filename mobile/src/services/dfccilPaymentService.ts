@@ -97,6 +97,18 @@ export function returnedAttempt(url: string): string | null {
     return null;
   }
 }
+export async function openDfccilCheckout(
+  input: { kind: "bill"; attemptId: string } | { kind: "test"; reference: string },
+  returnUri: string,
+): Promise<void> {
+  const response = await request("checkout", input);
+  const { ticket } = await response.json();
+  if (typeof ticket !== "string" || !ticket) throw new Error("Unable to prepare DFCCIL checkout.");
+  const url = new URL(paymentApiUrl("checkout"));
+  url.searchParams.set("ticket", ticket);
+  await WebBrowser.openAuthSessionAsync(url.toString(), returnUri);
+}
+
 export async function openPayment(
   attempt: DfccilPaymentAttempt,
 ): Promise<void> {
@@ -109,7 +121,7 @@ export async function openPayment(
     throw new Error("Unexpected payment checkout address.");
   await AsyncStorage.setItem(PENDING_KEY, attempt.attemptId);
   // A return URL is navigation only. All displayed financial state is loaded from the authenticated API.
-  await WebBrowser.openAuthSessionAsync(attempt.checkoutUrl, paymentReturnUri);
+  await openDfccilCheckout({ kind: "bill", attemptId: attempt.attemptId }, paymentReturnUri);
 }
 export async function pendingPayment(): Promise<string | null> {
   return AsyncStorage.getItem(PENDING_KEY);

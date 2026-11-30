@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { Alert, ScrollView, Text } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as WebBrowser from "expo-web-browser";
+import { openDfccilCheckout } from "../services/dfccilPaymentService";
 import Header from "../components/Header";
 import AppButton from "../components/AppButton";
 import { backendEndpoint } from "../utils/ssoTransport";
@@ -86,7 +86,10 @@ export default function ProductionPaymentTestScreen({ navigation }: Props) {
     if (attempt.checkoutUrl !== expected) { setError("Unexpected checkout URL"); return; }
     setBusy(true); setError("");
     try {
-      await WebBrowser.openAuthSessionAsync(expected, "in.dfccil.evcms://payments/production-test/return");
+      const saved = await AsyncStorage.getItem(storageKey);
+      const reference = saved ? JSON.parse(saved).reference : null;
+      if (typeof reference !== "string") throw new Error("Refresh the existing order before opening checkout.");
+      await openDfccilCheckout({ kind: "test", reference }, "in.dfccil.evcms://payments/production-test/return");
       await call("status");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open checkout"); }
     finally { setBusy(false); }

@@ -6,6 +6,7 @@ for (const args of [
     "tests/mobile-authorization.test.js",
     "tests/dfccil-payment.test.js",
     "tests/dfccil-payment-sql.test.js",
+    "tests/dfccil-checkout-handoff.test.js",
   ],
   [
     "mobile/node_modules/typescript/bin/tsc",
