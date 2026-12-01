@@ -60,7 +60,8 @@ export type ChargePriceResult = PrepaidPlanResult;
 
 type Props = {
   visible: boolean;
-  demo?: boolean;
+  /** Pay with DFCCIL before charging starts. */
+  payFirst?: boolean;
   charger: Pick<
     Charger,
     "id" | "maxPowerKw" | "type" | "name" | "model" | "chargePointId" | "tariffId"
@@ -74,7 +75,7 @@ type Selection =
   | { kind: "custom" }
   | null;
 
-export default function ChargePricePrompt({ visible, demo, charger, onCancel, onConfirm }: Props) {
+export default function ChargePricePrompt({ visible, payFirst, charger, onCancel, onConfirm }: Props) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<PrepaidMode>("amount");
@@ -328,7 +329,7 @@ export default function ChargePricePrompt({ visible, demo, charger, onCancel, on
         <View style={styles.card}>
           <ScrollView keyboardShouldPersistTaps="handled">
             <Text style={styles.title}>{t("prepaid.title")}</Text>
-            <Text style={styles.subtitle}>{demo ? "Choose a plan. You pay the amount shown with DFCCIL, then charging starts." : t("prepaid.subtitle")}</Text>
+            <Text style={styles.subtitle}>{payFirst ? "Choose a plan. You pay the amount shown with DFCCIL, then charging starts." : t("prepaid.subtitle")}</Text>
 
             <View style={styles.modeRow}>
               <Pressable
@@ -516,7 +517,7 @@ export default function ChargePricePrompt({ visible, demo, charger, onCancel, on
             ) : null}
 
             <AppButton
-              title={demo ? "Continue to payment" : t("prepaid.payAndStart")}
+              title={payFirst ? "Continue to payment" : t("prepaid.payAndStart")}
               onPress={confirm}
               style={styles.btn}
               disabled={!canPay}

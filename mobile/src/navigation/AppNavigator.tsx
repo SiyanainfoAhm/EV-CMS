@@ -42,7 +42,7 @@ export type RootStackParamList = {
   DfccilPayment: { attemptId: string };
   MockPayment: undefined;
   ProductionPaymentTest: undefined;
-  PrepaidCharging: { chargerId: string; connectorId: number; planId: string | null; amount: number; requestId: string; demo: { planMode: "amount" | "time"; planValue: number } };
+  PrepaidCharging: { chargerId: string; connectorId: number; planId: string | null; amount: number; requestId: string; plan: { planMode: "amount" | "time"; planValue: number } };
   SessionPaymentStatus: {
     sessionId: string;
     paymentId: string;
