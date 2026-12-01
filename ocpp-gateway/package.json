@@ -13,7 +13,8 @@
     "fly:deploy": "fly deploy",
     "fly:logs": "fly logs",
     "fly:status": "fly status",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "virtual-cp": "tsx scripts/virtual-cp.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
