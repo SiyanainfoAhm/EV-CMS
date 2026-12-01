@@ -67,3 +67,16 @@ test("simulated meter grows with time, bills the tariff snapshot, and stops at t
   assert.equal(stopped.energyKwh, 0.5);
   assert.equal(stopped.stopReason, "user");
 });
+
+test("an unpaid demo order can be abandoned only when DFCCIL cannot still charge it", async () => {
+  const { abandonVerdict } = await import("../server/payments/prepaid-demo.js");
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const ago = (min) => new Date(now - min * 60000).toISOString();
+  const row = { order_id: "ORDER12345", reported_status: "INITIATED", status_checked_at: ago(0.5), created_at: ago(45) };
+  assert.deepEqual(abandonVerdict(row, now), { ok: true, state: "cancelled" });
+  assert.equal(abandonVerdict({ ...row, created_at: ago(10) }, now).ok, false);
+  assert.equal(abandonVerdict({ ...row, status_checked_at: ago(10) }, now).ok, false);
+  assert.equal(abandonVerdict({ ...row, reported_status: "PaymentLinkUsed" }, now).ok, false);
+  assert.deepEqual(abandonVerdict({ ...row, reported_status: "TIMEOUT", created_at: ago(1) }, now), { ok: true, state: "failed" });
+  assert.equal(abandonVerdict({ ...row, order_id: null, status_checked_at: null }, now).ok, true);
+});
