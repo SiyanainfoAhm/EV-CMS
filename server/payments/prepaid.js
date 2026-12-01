@@ -210,7 +210,10 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
   if (action === "status") {
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
     const row = await load(input.attemptId);
-    return { attempt: row ? await show(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null };
+    const attempt = row ? await show(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null;
+    // Looking up the open order (no id): one whose session just ended is now resolved, so it no longer blocks a new order.
+    if (!input.attemptId && attempt?.startState === "completed") return { attempt: null };
+    return { attempt };
   }
 
   if (action === "abandon") {
