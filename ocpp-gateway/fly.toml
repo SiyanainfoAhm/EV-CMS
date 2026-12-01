@@ -13,6 +13,9 @@ primary_region = 'bom'
   OCPP_WS_PATH = '/ocpp'
   OCPP_CALL_TIMEOUT_MS = '30000'
   OCPP_HEARTBEAT_INTERVAL_SEC = '300'
+  # In-process virtual OCPP charger for end-to-end tests without hardware (see src/virtual).
+  VIRTUAL_CHARGE_POINTS = 'DFCCIL-VIRTUAL-01'
+  VIRTUAL_CP_POWER_KW = '30'
 
 [http_service]
   internal_port = 4040

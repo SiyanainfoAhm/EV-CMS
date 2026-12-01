@@ -284,7 +284,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
                   variant="outline"
                 />
                 {canCharge ? <AppButton
-                  title="Demo prepaid charging"
+                  title="Pay with DFCCIL & charge"
                   onPress={() => openSessionLimitPrompt("demo")}
                   disabled={!ctaEnabled}
                   variant="outline"

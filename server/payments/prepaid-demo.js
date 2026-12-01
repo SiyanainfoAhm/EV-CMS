@@ -14,28 +14,30 @@ function asAttempt(row) {
 
 const money = (value) => Math.round(value * 100) / 100;
 
-/** Server-side mock meter: derived only from stored timestamps, tariff snapshot and charger power. */
-export function simulateSession(row, powerKw, now = Date.now()) {
-  if (!row?.mock_started_at || !(powerKw > 0)) return null;
-  const started = Date.parse(row.mock_started_at);
+/** Limits and payment fields written onto the real OCPP session, all taken from the paid order snapshot. */
+export function sessionLimits(row, now = Date.now()) {
+  const amount = money(Number(row.amount));
   const cap = Number(row.energy_cap_kwh);
-  const capReachedAt = started + (cap / powerKw) * 3600000;
-  const stopped = row.mock_stopped_at ? Date.parse(row.mock_stopped_at) : null;
-  const end = Math.min(stopped ?? now, capReachedAt);
-  const elapsed = Math.max(0, end - started);
-  const energyKwh = Math.min(cap, Math.floor(powerKw * (elapsed / 3600000) * 1000) / 1000);
-  const subtotal = money(energyKwh * Number(row.rate_per_kwh)) + money(Number(row.session_fee));
-  const cost = Math.min(Number(row.amount), money(subtotal + money(subtotal * Number(row.gst_percent) / 100)));
-  return {
-    powerKw: stopped == null && now < capReachedAt ? powerKw : 0,
-    energyKwh, capKwh: cap, cost,
-    elapsedSeconds: Math.floor(elapsed / 1000),
-    startedAt: row.mock_started_at,
-    stoppedAt: row.mock_stopped_at,
-    stopReason: stopped == null ? null : stopped >= capReachedAt - 1000 ? "limit" : "user",
-    capReachedAt: new Date(capReachedAt).toISOString(),
+  const limits = {
+    payment_mode: "prepaid", payment_status: "paid", amount_due: 0,
+    prepaid_mode: row.plan_mode, prepaid_type: row.plan_mode, prepaid_value: Number(row.plan_value),
+    prepaid_total_inr: amount, prepaid_amount: amount,
+    prepaid_energy_cap_kwh: cap, target_kwh: cap,
+    tariff_id: row.tariff_id,
+    rate_per_kwh_snapshot: Number(row.rate_per_kwh),
+    session_fee_snapshot: Number(row.session_fee),
+    gst_percent_snapshot: Number(row.gst_percent),
+    updated_at: new Date(now).toISOString(),
   };
+  if (row.plan_mode === "time") {
+    limits.prepaid_duration_minutes = Number(row.plan_value);
+    limits.prepaid_expires_at = new Date(now + Number(row.plan_value) * 60000).toISOString();
+  }
+  return limits;
 }
+
+const START_CLAIM_MS = 60000;
+const usableStatus = (s) => ["online", "available"].includes(String(s || "").toLowerCase().trim());
 
 export const ABANDON_AFTER_MS = 30 * 60000;
 
@@ -59,18 +61,18 @@ export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
   return { ok: true, state: "cancelled" };
 }
 
-function display(row, powerKw) {
+function display(row, session) {
   if (!row) return null;
   return {
-    session: simulateSession(row, powerKw),
     attemptId: row.id,
     chargerId: row.charger_id,
     connectorId: row.connector_id,
     orderId: row.order_id,
     amount: Number(row.amount),
     paymentState: row.payment_state,
-    startState: "waiting",
-    mockState: row.mock_stopped_at ? "completed" : row.mock_started_at ? "charging" : null,
+    sessionId: row.session_id ?? null,
+    startState: row.session_id ? (session?.status === "active" ? "charging" : "completed")
+      : row.start_requested_at ? "starting" : "waiting",
     checkoutUrl: row.payment_state === "pending" && row.creation_state === "ready" &&
       (!row.reported_status || row.reported_status === "INITIATED") ? row.checkout_url : null,
   };
@@ -78,7 +80,7 @@ function display(row, powerKw) {
 
 const reservationErrors = {
   PREPAID_PLAN_CHANGED_OR_UNAVAILABLE: "This plan or its price changed. Select the plan again.",
-  PREPAID_CONNECTOR_OR_TARIFF_UNAVAILABLE: "Plug in and wait for Preparing. This charger also needs an active tariff.",
+  PREPAID_CONNECTOR_OR_TARIFF_UNAVAILABLE: "This charger has no active tariff yet, so it cannot be paid for.",
   PREPAID_CONNECTOR_UNAVAILABLE: "Your payment is saved. Plug in and wait for Preparing before retrying the start.",
   PREPAID_CHARGING_ALREADY_ACTIVE: "The connector or your account already has an active session.",
   PREPAID_ORDER_UNRESOLVED: "An existing prepaid order must be resolved before you can pay again.",
@@ -90,7 +92,7 @@ function rpcError(error) {
   return new PaymentError(message || "The prepaid request could not be completed. Check its status before retrying.", message || error.code === "23505" ? 409 : 503);
 }
 
-export async function demoOperation(input, auth, db, env = process.env, request = gatewayFetch) {
+export async function demoOperation(input, auth, db, env = process.env, request = gatewayFetch, ocppFetch = fetch) {
   if (auth.user.role !== "User" || !uuid.test(auth.claims?.virtualId || ""))
     throw new PaymentError("An active DFCCIL user account is required.", 403);
 
@@ -121,24 +123,46 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     if (id && !data) throw new PaymentError("Prepaid order not found.", 404);
     return data;
   };
-  const chargerPower = async (row) => {
-    if (!row) return 0;
-    const { data, error } = await db.from("EV_Chargers").select("max_power_kw").eq("id", row.charger_id).maybeSingle();
-    if (error) throw rpcError(error);
-    return Number(data?.max_power_kw) || 0;
+  const gateway = () => {
+    const url = env.OCPP_GATEWAY_API_URL?.replace(/\/$/, "");
+    if (!url?.startsWith("https://") || !env.OCPP_GATEWAY_API_KEY)
+      throw new PaymentError("The charging gateway is not configured. Your payment is saved.", 503);
+    return (path, body) => ocppFetch(`${url}/ocpp/${path}`, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.OCPP_GATEWAY_API_KEY}` },
+      body: JSON.stringify(body),
+    });
   };
-  // Shows the row with its simulated meter, recording the automatic stop once the paid cap is reached.
+  const sessionOf = async (id) => {
+    const { data, error } = await db.from("EV_ChargingSessions").select("id,status,transaction_id,charger_id")
+      .eq("id", id).eq("user_id", auth.user.id).maybeSingle();
+    if (error) throw rpcError(error);
+    return data;
+  };
+  // Links the OCPP session the gateway created after RemoteStart, and writes the paid limits onto it.
+  const adopt = async (row) => {
+    const since = new Date(Date.parse(row.start_requested_at) - 10000).toISOString();
+    const { data: session, error } = await db.from("EV_ChargingSessions").select("id")
+      .eq("charger_id", row.charger_id).eq("connector_id", row.connector_id).eq("user_id", auth.user.id)
+      .eq("status", "active").gte("start_time", since).order("start_time", { ascending: false }).limit(1).maybeSingle();
+    if (error) throw rpcError(error);
+    if (!session) return row;
+    const { error: limitError } = await db.from("EV_ChargingSessions").update(sessionLimits(row))
+      .eq("id", session.id).eq("user_id", auth.user.id).eq("status", "active");
+    if (limitError) throw rpcError(limitError);
+    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString() });
+    return load(row.id);
+  };
+  // Shows the order, adopting a just-started session and resolving the order once its session has ended.
   const show = async (row) => {
     if (!row) return null;
-    const power = await chargerPower(row);
-    const session = simulateSession(row, power);
-    if (session && !row.mock_stopped_at && Date.now() >= Date.parse(session.capReachedAt)) {
-      const { error } = await db.from(ledger).update({ mock_stopped_at: session.capReachedAt })
-        .eq("id", row.id).eq("user_id", auth.user.id).is("mock_stopped_at", null);
-      if (error) throw rpcError(error);
+    if (row.payment_state === "paid" && !row.session_id && row.start_requested_at) row = await adopt(row);
+    const session = row.session_id ? await sessionOf(row.session_id) : null;
+    if (row.session_id && session?.status !== "active" && !row.mock_stopped_at) {
+      await update(row.id, { mock_stopped_at: new Date().toISOString() });
       row = await load(row.id);
     }
-    return display(row, power);
+    return display(row, session);
   };
   const update = async (id, values) => {
     const { error } = await db.from(ledger).update(values).eq("id", id).eq("user_id", auth.user.id);
@@ -195,20 +219,75 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     return { attempt: await show(await load(row.id)) };
   }
 
-  if (action !== "create") {
+  if (action === "start" || action === "stop") {
     if (!uuid.test(input.attemptId || "")) throw new PaymentError("Invalid prepaid reference.");
-    const current = await load(input.attemptId);
+    let current = await load(input.attemptId);
     if (current.payment_state !== "paid")
-      throw new PaymentError("Verify DFCCIL payment before starting the charging demo.", 409);
-    const now = new Date().toISOString();
-    if (action === "stop" && !current.mock_started_at)
-      throw new PaymentError("The simulated charging session has not started.", 409);
-    const field = action === "start" ? "mock_started_at" : "mock_stopped_at";
-    const { error } = await db.from(ledger).update({ [field]: now })
-      .eq("id", current.id).eq("user_id", auth.user.id)
-      .eq("payment_state", "paid").is(field, null);
-    if (error) throw rpcError(error);
-    return { attempt: await show(await load(current.id)) };
+      throw new PaymentError("Verify DFCCIL payment before starting charging.", 409);
+    const send = gateway();
+
+    if (action === "stop") {
+      const session = current.session_id ? await sessionOf(current.session_id) : null;
+      if (!session || session.status !== "active") return { attempt: await show(current) };
+      const { data: charger } = await db.from("EV_Chargers").select("charge_point_id").eq("id", session.charger_id).maybeSingle();
+      const res = await send("remote-stop", { chargePointId: charger?.charge_point_id, transactionId: session.transaction_id, bypassRfid: false });
+      if (!res.ok) throw new PaymentError("The charger did not accept the stop request. Try again.", 502);
+      return { attempt: await show(current) };
+    }
+
+    await show(current);
+    current = await load(current.id);
+    if (current.session_id) return { attempt: await show(current) };
+    const { data: charger, error: chargerError } = await db.from("EV_Chargers").select("id,charge_point_id,status")
+      .eq("id", current.charger_id).maybeSingle();
+    if (chargerError) throw rpcError(chargerError);
+    if (!charger || !usableStatus(charger.status))
+      throw new PaymentError("The charger is offline. Your payment is saved; start when it is back online.", 409);
+    const { data: connector } = await db.from("EV_ChargerConnectors").select("status")
+      .eq("charger_id", charger.id).eq("connector_id", current.connector_id).maybeSingle();
+    if (String(connector?.status || "").toLowerCase() !== "preparing")
+      throw new PaymentError(reservationErrors.PREPAID_CONNECTOR_UNAVAILABLE, 409);
+    const { data: busy } = await db.from("EV_ChargingSessions").select("id").eq("status", "active")
+      .or(`user_id.eq.${auth.user.id},and(charger_id.eq.${charger.id},connector_id.eq.${current.connector_id})`).limit(1);
+    if (busy?.length) throw new PaymentError(reservationErrors.PREPAID_CHARGING_ALREADY_ACTIVE, 409);
+
+    const cutoff = new Date(Date.now() - START_CLAIM_MS).toISOString();
+    const { data: claimed, error: claimError } = await db.from(ledger).update({ start_requested_at: new Date().toISOString() })
+      .eq("id", current.id).eq("user_id", auth.user.id).eq("payment_state", "paid").is("session_id", null)
+      .or(`start_requested_at.is.null,start_requested_at.lt.${cutoff}`).select().maybeSingle();
+    if (claimError) throw rpcError(claimError);
+    if (!claimed) throw new PaymentError("Charging is already starting. Refresh status in a moment.", 409);
+
+    let accepted = false;
+    try {
+      const res = await send("remote-start", {
+        chargePointId: charger.charge_point_id, connectorId: current.connector_id,
+        idTag: `MOBILE-${auth.user.id}`, userId: auth.user.id, bypassRfid: false,
+        prepaidPaid: true, paymentId: current.order_id,
+      });
+      accepted = res.ok && (await res.json().catch(() => ({}))).accepted === true;
+    } catch { accepted = false; }
+    if (!accepted) {
+      await update(current.id, { start_requested_at: null });
+      throw new PaymentError("The charger did not accept the start. Your payment is saved; try again.", 502);
+    }
+    // The charger answers RemoteStart before it sends StartTransaction; wait briefly for the session.
+    for (let i = 0; i < 15; i++) {
+      current = await adopt(await load(current.id));
+      if (current.session_id) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    return { attempt: await show(current) };
+  }
+
+  if (action === "create") {
+    const { data: target } = await db.from("EV_Chargers").select("id,status").eq("id", input.chargerId || "").maybeSingle();
+    if (target && !usableStatus(target.status))
+      throw new PaymentError("This charger is offline. Choose an online charger before paying.", 409);
+    const { data: gun } = await db.from("EV_ChargerConnectors").select("status")
+      .eq("charger_id", input.chargerId || "").eq("connector_id", input.connectorId || 0).maybeSingle();
+    if (gun && ["faulted", "unavailable"].includes(String(gun.status).toLowerCase()))
+      throw new PaymentError("This gun is unavailable. Choose another gun before paying.", 409);
   }
 
   if (action === "create") {

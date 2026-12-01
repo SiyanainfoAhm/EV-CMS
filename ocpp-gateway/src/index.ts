@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { attachOcppWebSocket } from "./ocpp/server.js";
 import { isSupabaseConfigured } from "./supabase/client.js";
 import { ocppRouter } from "./routes/ocpp.js";
+import { startVirtualChargePoints } from "./virtual/virtualChargePoint.js";
 
 const app = express();
 app.use(cors());
@@ -33,4 +34,6 @@ httpServer.listen(config.port, "0.0.0.0", () => {
   if (config.bypassRfidAuth) {
     console.warn("[ev-cms-ocpp-gateway] OCPP_BYPASS_RFID_AUTH is ON — all idTags accepted (testing only)");
   }
+  const virtual = startVirtualChargePoints(config.port, config.ocppWsPath);
+  if (virtual.length) console.log(`[ev-cms-ocpp-gateway] Virtual charge points: ${process.env.VIRTUAL_CHARGE_POINTS}`);
 });
