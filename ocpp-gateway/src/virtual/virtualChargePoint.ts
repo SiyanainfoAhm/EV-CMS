@@ -218,11 +218,20 @@ export class VirtualChargePoint {
   }
 }
 
+/** Parses "ID[:guns],ID[:guns]" (e.g. "DFCCIL-VIRTUAL-01,DFCCIL-VIRTUAL-02:2"); guns default to 1. */
+export function parseVirtualChargePoints(list: string): { chargePointId: string; connectors: number }[] {
+  return list.split(",").map((s) => s.trim()).filter(Boolean).map((entry) => {
+    const [id, guns] = entry.split(":");
+    const connectors = Number(guns);
+    return { chargePointId: id.trim().toUpperCase(), connectors: Number.isInteger(connectors) && connectors > 0 ? connectors : 1 };
+  });
+}
+
 export function startVirtualChargePoints(port: number, wsPath: string, env = process.env): VirtualChargePoint[] {
-  const ids = (env.VIRTUAL_CHARGE_POINTS ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
-  return ids.map((chargePointId) => {
+  return parseVirtualChargePoints(env.VIRTUAL_CHARGE_POINTS ?? "").map(({ chargePointId, connectors }) => {
     const cp = new VirtualChargePoint({
       chargePointId,
+      connectors,
       url: `ws://127.0.0.1:${port}${wsPath}`,
       powerKw: Number(env.VIRTUAL_CP_POWER_KW) > 0 ? Number(env.VIRTUAL_CP_POWER_KW) : 30,
       meterIntervalMs: Number(env.VIRTUAL_CP_METER_MS) >= 1000 ? Number(env.VIRTUAL_CP_METER_MS) : 10000,

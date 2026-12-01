@@ -39,3 +39,41 @@ test("virtual charge point runs a full OCPP 1.6 remote start/meter/stop cycle", 
   const j = seen.indexOf("StopTransaction");
   assert.deepEqual(seen.slice(j, j + 3), ["StopTransaction", "Status:Finishing", "Status:Preparing"]);
 });
+
+test("charge point list parses gun counts", async () => {
+  const { parseVirtualChargePoints } = await import("../src/virtual/virtualChargePoint.js");
+  assert.deepEqual(parseVirtualChargePoints("dfccil-virtual-01, DFCCIL-VIRTUAL-02:2,X:0"), [
+    { chargePointId: "DFCCIL-VIRTUAL-01", connectors: 1 },
+    { chargePointId: "DFCCIL-VIRTUAL-02", connectors: 2 },
+    { chargePointId: "X", connectors: 1 },
+  ]);
+});
+
+test("a two-gun virtual charger charges on both guns at once", async () => {
+  const replies: Record<string, unknown> = {};
+  const statuses: string[] = [];
+  let tx = 100;
+  const wss = new WebSocketServer({ port: 0 });
+  const port = (wss.address() as { port: number }).port;
+  wss.on("connection", (ws) => {
+    ws.on("message", (d) => {
+      const m = JSON.parse(d.toString());
+      if (m[0] === 2) {
+        if (m[2] === "StatusNotification") statuses.push(`${m[3].connectorId}:${m[3].status}`);
+        const r = m[2] === "BootNotification" ? { status: "Accepted", interval: 300 }
+          : m[2] === "StartTransaction" ? { transactionId: ++tx, idTagInfo: { status: "Accepted" } } : {};
+        ws.send(JSON.stringify([3, m[1], r]));
+      } else if (m[0] === 3) replies[m[1]] = m[2];
+    });
+    setTimeout(() => ws.send(JSON.stringify([2, "g1", "RemoteStartTransaction", { connectorId: 1, idTag: "A" }])), 200);
+    setTimeout(() => ws.send(JSON.stringify([2, "g2", "RemoteStartTransaction", { connectorId: 2, idTag: "B" }])), 500);
+    setTimeout(() => ws.send(JSON.stringify([2, "g3", "RemoteStartTransaction", { connectorId: 3, idTag: "C" }])), 800);
+  });
+  const cp = new VirtualChargePoint({ chargePointId: "V2", connectors: 2, url: `ws://127.0.0.1:${port}/ocpp`, powerKw: 30, meterIntervalMs: 500, log: () => {} });
+  cp.start();
+  await new Promise((r) => setTimeout(r, 1500));
+  cp.stop(); wss.close();
+  assert.ok(statuses.includes("1:Preparing") && statuses.includes("2:Preparing"), "both guns report cable connected");
+  assert.deepEqual([replies.g1, replies.g2, replies.g3], [{ status: "Accepted" }, { status: "Accepted" }, { status: "Rejected" }]);
+  assert.ok(statuses.includes("1:Charging") && statuses.includes("2:Charging"));
+});

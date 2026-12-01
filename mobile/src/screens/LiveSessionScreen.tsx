@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, ScrollView, StyleSheet, Alert } from "react-native";
+import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -149,6 +149,8 @@ export default function LiveSessionScreen({ navigation }: Props) {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
+  // False until the first session fetch finishes, so the screen shows a loader instead of blank/empty.
+  const [loaded, setLoaded] = useState(false);
   const lastSessionIdRef = useRef<string | null>(null);
   const navigatingRef = useRef(false);
   const isAutoStoppingRef = useRef(false);
@@ -208,6 +210,8 @@ export default function LiveSessionScreen({ navigation }: Props) {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : t("common.error"));
+    } finally {
+      setLoaded(true);
     }
   }, [user, t, finishToSummary, runAutoStopIfNeeded]);
 
@@ -267,6 +271,20 @@ export default function LiveSessionScreen({ navigation }: Props) {
     () => (session ? getSessionLimitProgress(session, now) : null),
     [session, now]
   );
+
+  if (!session && !loaded) {
+    return (
+      <View style={styles.root}>
+        <Header title={t("session.liveTitle")} onBack={() => navigation.goBack()} />
+        <View style={styles.loader} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="large" color={colors.emerald} />
+          <Text style={styles.loaderText}>
+            {t("session.loading", { defaultValue: "Loading your charging session…" })}
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   if (!session) {
     return (
@@ -356,6 +374,8 @@ export default function LiveSessionScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  loader: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, padding: spacing.lg },
+  loaderText: { color: colors.textMuted, fontSize: 15, textAlign: "center" },
   root: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.md },
   empty: { textAlign: "center", marginTop: 40, color: colors.textMuted },
