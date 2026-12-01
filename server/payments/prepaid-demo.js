@@ -12,9 +12,35 @@ function asAttempt(row) {
   };
 }
 
-function display(row) {
+const money = (value) => Math.round(value * 100) / 100;
+
+/** Server-side mock meter: derived only from stored timestamps, tariff snapshot and charger power. */
+export function simulateSession(row, powerKw, now = Date.now()) {
+  if (!row?.mock_started_at || !(powerKw > 0)) return null;
+  const started = Date.parse(row.mock_started_at);
+  const cap = Number(row.energy_cap_kwh);
+  const capReachedAt = started + (cap / powerKw) * 3600000;
+  const stopped = row.mock_stopped_at ? Date.parse(row.mock_stopped_at) : null;
+  const end = Math.min(stopped ?? now, capReachedAt);
+  const elapsed = Math.max(0, end - started);
+  const energyKwh = Math.min(cap, Math.floor(powerKw * (elapsed / 3600000) * 1000) / 1000);
+  const subtotal = money(energyKwh * Number(row.rate_per_kwh)) + money(Number(row.session_fee));
+  const cost = Math.min(Number(row.amount), money(subtotal + money(subtotal * Number(row.gst_percent) / 100)));
+  return {
+    powerKw: stopped == null && now < capReachedAt ? powerKw : 0,
+    energyKwh, capKwh: cap, cost,
+    elapsedSeconds: Math.floor(elapsed / 1000),
+    startedAt: row.mock_started_at,
+    stoppedAt: row.mock_stopped_at,
+    stopReason: stopped == null ? null : stopped >= capReachedAt - 1000 ? "limit" : "user",
+    capReachedAt: new Date(capReachedAt).toISOString(),
+  };
+}
+
+function display(row, powerKw) {
   if (!row) return null;
   return {
+    session: simulateSession(row, powerKw),
     attemptId: row.id,
     chargerId: row.charger_id,
     connectorId: row.connector_id,
@@ -73,6 +99,25 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     if (id && !data) throw new PaymentError("Prepaid order not found.", 404);
     return data;
   };
+  const chargerPower = async (row) => {
+    if (!row) return 0;
+    const { data, error } = await db.from("EV_Chargers").select("max_power_kw").eq("id", row.charger_id).maybeSingle();
+    if (error) throw rpcError(error);
+    return Number(data?.max_power_kw) || 0;
+  };
+  // Shows the row with its simulated meter, recording the automatic stop once the paid cap is reached.
+  const show = async (row) => {
+    if (!row) return null;
+    const power = await chargerPower(row);
+    const session = simulateSession(row, power);
+    if (session && !row.mock_stopped_at && Date.now() >= Date.parse(session.capReachedAt)) {
+      const { error } = await db.from(ledger).update({ mock_stopped_at: session.capReachedAt })
+        .eq("id", row.id).eq("user_id", auth.user.id).is("mock_stopped_at", null);
+      if (error) throw rpcError(error);
+      row = await load(row.id);
+    }
+    return display(row, power);
+  };
   const update = async (id, values) => {
     const { error } = await db.from(ledger).update(values).eq("id", id).eq("user_id", auth.user.id);
     if (error) throw rpcError(error);
@@ -102,7 +147,7 @@ export async function demoOperation(input, auth, db, env = process.env, request 
   if (action === "status") {
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
     const row = await load(input.attemptId);
-    return { attempt: row ? display(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null };
+    return { attempt: row ? await show(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null };
   }
 
   if (action !== "create") {
@@ -118,7 +163,7 @@ export async function demoOperation(input, auth, db, env = process.env, request 
       .eq("id", current.id).eq("user_id", auth.user.id)
       .eq("payment_state", "paid").is(field, null);
     if (error) throw rpcError(error);
-    return { attempt: display(await load(current.id)) };
+    return { attempt: await show(await load(current.id)) };
   }
 
   if (action === "create") {
@@ -138,7 +183,7 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     if (data.created) {
       await submitReservedPayment(auth, asAttempt(data.attempt), store, config, dfccil, `EV charging demo order ${data.attempt.id}`);
     }
-    return { attempt: display(await load(data.attempt.id)) };
+    return { attempt: await show(await load(data.attempt.id)) };
   }
 
 }
