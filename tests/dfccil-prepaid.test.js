@@ -21,6 +21,7 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     await db.exec('ALTER TABLE "EV_Chargers" ADD COLUMN charge_point_id text UNIQUE, ADD COLUMN name text, ADD COLUMN manufacturer text, ADD COLUMN model text, ADD COLUMN charger_type text, ADD COLUMN status text, ADD COLUMN location text, ADD COLUMN is_simulated boolean, ADD COLUMN allow_admin_bypass boolean, ALTER COLUMN id SET DEFAULT gen_random_uuid()');
     await db.exec('ALTER TABLE "EV_ChargerConnectors" ADD COLUMN connector_type text, ADD COLUMN max_power_kw numeric, ADD COLUMN status text');
     await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_ocpp_start.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_min_amount.sql", import.meta.url), "utf8"));
     const ids = Array.from({ length: 6 }, () => randomUUID());
     const [user, subject, other, otherSubject, charger, tariff] = ids;
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\'),($3,$4,\'User\',\'active\')', ids.slice(0, 4));
@@ -36,6 +37,9 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     assert.equal(first.attempt.amount, 50);
     assert.equal((await reserve(user, subject, "amount", 50, 50, request)).rows[0].result.created, false);
     assert.equal((await reserve(other, otherSubject, "time", 10, 218.3)).rows[0].result.attempt.amount, 218.3);
+    const [small, smallSubject] = [randomUUID(), randomUUID()];
+    await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\')', [small, smallSubject]);
+    assert.equal((await reserve(small, smallSubject, "amount", 10, 10)).rows[0].result.attempt.amount, 10, "amounts below the old ₹50 minimum are allowed");
     await db.query('UPDATE "EV_DfccilDemoOrders" SET order_id=\'ORDER12345\' WHERE id=$1', [first.attempt.id]);
     await assert.rejects(db.query('UPDATE "EV_DfccilDemoOrders" SET mock_started_at=now() WHERE id=$1', [first.attempt.id]), /check constraint/);
     const verify = (amount) => db.query("SELECT * FROM ev_dfccil_verify_demo($1,$2,$3)", [user, first.attempt.id,

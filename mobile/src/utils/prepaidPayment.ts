@@ -5,7 +5,7 @@ import {
 import type { ChargerTariff } from "../services/tariffService";
 import type { Charger, PrepaidMode, PrepaidPaymentCalculation } from "../types";
 
-export const MIN_PREPAID_AMOUNT = 50;
+export const MIN_PREPAID_AMOUNT = 1;
 export const MAX_PREPAID_AMOUNT = 10000;
 export const MIN_PREPAID_MINUTES = 10;
 export const MAX_PREPAID_MINUTES = 240;
@@ -103,7 +103,7 @@ export function validatePrepaidAmount(amount: unknown): PrepaidValidationResult 
   }
 
   if (raw < MIN_PREPAID_AMOUNT) {
-    return { valid: false, value: raw, error: "Minimum prepaid amount is ₹50" };
+    return { valid: false, value: raw, error: `Minimum prepaid amount is ₹${MIN_PREPAID_AMOUNT}` };
   }
   if (raw > MAX_PREPAID_AMOUNT) {
     return { valid: false, value: raw, error: "Maximum prepaid amount is ₹10,000" };
