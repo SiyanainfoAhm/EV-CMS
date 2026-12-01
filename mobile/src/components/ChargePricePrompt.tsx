@@ -328,7 +328,7 @@ export default function ChargePricePrompt({ visible, demo, charger, onCancel, on
         <View style={styles.card}>
           <ScrollView keyboardShouldPersistTaps="handled">
             <Text style={styles.title}>{t("prepaid.title")}</Text>
-            <Text style={styles.subtitle}>{demo ? "Choose a plan. DFCCIL charges the amount shown before simulated charging starts." : t("prepaid.subtitle")}</Text>
+            <Text style={styles.subtitle}>{demo ? "Choose a plan. You pay the amount shown with DFCCIL, then charging starts." : t("prepaid.subtitle")}</Text>
 
             <View style={styles.modeRow}>
               <Pressable

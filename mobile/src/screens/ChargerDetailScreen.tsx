@@ -21,7 +21,7 @@ import * as chargerService from "../services/chargerService";
 import * as chargingService from "../services/chargingService";
 import * as tariffService from "../services/tariffService";
 import { useAuth } from "../context/AuthContext";
-import { dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
+import { dfccilPaymentsEnabled, dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
 import { isMobileEndUser } from "../utils/rfpRoles";
 import { showChargingErrorAlert } from "../utils/chargingErrors";
 import { useSupabaseRealtime } from "../hooks/useSupabaseRealtime";
@@ -148,7 +148,8 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   const startCharging = async (result: PrepaidPlanResult) => {
     if (!charger || !selectedConnector || !user) return;
     setLimitPrompt(null);
-    if (limitPrompt === "demo") {
+    // DFCCIL is the only real payment gateway: Start Charging pays first, then the server starts OCPP charging.
+    if (dfccilPaymentsEnabled) {
       navigation.navigate("PrepaidCharging", {
         chargerId: charger.id,
         connectorId: selectedConnector.connectorId,
@@ -283,12 +284,6 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
                   disabled={busy}
                   variant="outline"
                 />
-                {canCharge ? <AppButton
-                  title="Pay with DFCCIL & charge"
-                  onPress={() => openSessionLimitPrompt("demo")}
-                  disabled={!ctaEnabled}
-                  variant="outline"
-                /> : null}
               </View>
             ) : null}
             {!canCharge ? <AdminNoticeBanner /> : null}
@@ -315,7 +310,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
 
       <ChargePricePrompt
         visible={limitPrompt !== null && Boolean(charger && selectedConnector)}
-        demo={limitPrompt === "demo"}
+        demo={dfccilPaymentsEnabled}
         charger={charger ?? null}
         onCancel={() => setLimitPrompt(null)}
         onConfirm={startCharging}
