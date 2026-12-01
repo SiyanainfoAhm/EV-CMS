@@ -161,6 +161,15 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     }
     return display(row, session);
   };
+  // Compare-and-set: stamps `field` only if it still holds the value we read, so concurrent callers can't both win.
+  const claim = async (row, field, match, extra = (q) => q) => {
+    let q = db.from(ledger).update({ [field]: new Date().toISOString() }).eq("id", row.id).eq("user_id", auth.user.id);
+    for (const [k, v] of Object.entries(match)) q = q.eq(k, v);
+    q = row[field] ? q.eq(field, row[field]) : q.is(field, null);
+    const { data, error } = await extra(q).select("*");
+    if (error) { console.error(`[prepaid] claim ${field} failed`, error); throw rpcError(error); }
+    return data?.[0] ?? null;
+  };
   const update = async (id, values) => {
     const { error } = await db.from(ledger).update(values).eq("id", id).eq("user_id", auth.user.id);
     if (error) throw rpcError(error);
@@ -171,12 +180,11 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       ...(resolution === "failed" ? { payment_state: "failed" } : {}),
     }),
     async claimStatus(_auth, id) {
-      const cutoff = new Date(Date.now() - 30000).toISOString();
-      const { data, error } = await db.from(ledger).update({ status_checked_at: new Date().toISOString() })
-        .eq("id", id).eq("user_id", auth.user.id).eq("payment_state", "pending")
-        .or(`status_checked_at.is.null,status_checked_at.lt.${cutoff}`).select().maybeSingle();
-      if (error) throw rpcError(error);
-      return { check: Boolean(data), attempt: asAttempt(data || await load(id)) };
+      const row = await load(id);
+      if (row.payment_state !== "pending" || (row.status_checked_at && Date.now() - Date.parse(row.status_checked_at) < 30000))
+        return { check: false, attempt: asAttempt(row) };
+      const claimed = await claim(row, "status_checked_at", { payment_state: "pending" });
+      return { check: Boolean(claimed), attempt: asAttempt(claimed || await load(id)) };
     },
     async finalizeStatus(row, result) {
       const { data, error } = await db.rpc("ev_dfccil_verify_demo", {
@@ -248,12 +256,11 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       .or(`user_id.eq.${auth.user.id},and(charger_id.eq.${charger.id},connector_id.eq.${current.connector_id})`).limit(1);
     if (busy?.length) throw new PaymentError(reservationErrors.PREPAID_CHARGING_ALREADY_ACTIVE, 409);
 
-    const cutoff = new Date(Date.now() - START_CLAIM_MS).toISOString();
-    const { data: claimed, error: claimError } = await db.from(ledger).update({ start_requested_at: new Date().toISOString() })
-      .eq("id", current.id).eq("user_id", auth.user.id).eq("payment_state", "paid").is("session_id", null)
-      .or(`start_requested_at.is.null,start_requested_at.lt.${cutoff}`).select().maybeSingle();
-    if (claimError) throw rpcError(claimError);
-    if (!claimed) throw new PaymentError("Charging is already starting. Refresh status in a moment.", 409);
+    const claimAge = current.start_requested_at ? Date.now() - Date.parse(current.start_requested_at) : Infinity;
+    if (claimAge < START_CLAIM_MS)
+      throw new PaymentError(`Charging is already starting. Try again in ${Math.ceil((START_CLAIM_MS - claimAge) / 1000)} s if it does not begin.`, 409);
+    const claimed = await claim(current, "start_requested_at", { payment_state: "paid" }, (q) => q.is("session_id", null));
+    if (!claimed) throw new PaymentError("Another start request just took over. Refresh status in a moment.", 409);
 
     let accepted = false;
     try {
@@ -262,9 +269,12 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
         idTag: `MOBILE-${auth.user.id}`, userId: auth.user.id, bypassRfid: false,
         prepaidPaid: true, paymentId: current.order_id,
       });
-      accepted = res.ok && (await res.json().catch(() => ({}))).accepted === true;
-    } catch { accepted = false; }
+      const body = await res.json().catch(() => ({}));
+      accepted = res.ok && body.accepted === true;
+      if (!accepted) console.error("[prepaid] remote-start response", res.status, JSON.stringify(body));
+    } catch (e) { console.error("[prepaid] remote-start request failed", e); accepted = false; }
     if (!accepted) {
+      console.error(`[prepaid] remote-start not accepted for ${charger.charge_point_id} order ${current.order_id}`);
       await update(current.id, { start_requested_at: null });
       throw new PaymentError("The charger did not accept the start. Your payment is saved; try again.", 502);
     }
