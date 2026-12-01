@@ -56,7 +56,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [limitPrompt, setLimitPrompt] = useState<"charging" | "demo" | null>(null);
+  const [limitPrompt, setLimitPrompt] = useState<"charging" | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -108,13 +108,9 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
     return getChargerDisplayName(charger);
   }, [charger, t]);
 
-  const openSessionLimitPrompt = (mode: "charging" | "demo") => {
+  const openSessionLimitPrompt = (mode: "charging") => {
     if (!charger || !selectedConnector) {
       Alert.alert(t("common.error"), "Select a gun to continue.");
-      return;
-    }
-    if (mode === "demo") {
-      setLimitPrompt(mode);
       return;
     }
     if (!chargerService.canStartCharging(charger)) {
@@ -156,7 +152,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
         planId: result.plan?.id ?? null,
         amount: result.calculation.totalAmount,
         requestId: randomUUID(),
-        demo: { planMode: result.mode, planValue: result.selectedValue },
+        plan: { planMode: result.mode, planValue: result.selectedValue },
       });
       return;
     }
@@ -310,7 +306,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
 
       <ChargePricePrompt
         visible={limitPrompt !== null && Boolean(charger && selectedConnector)}
-        demo={dfccilPaymentsEnabled}
+        payFirst={dfccilPaymentsEnabled}
         charger={charger ?? null}
         onCancel={() => setLimitPrompt(null)}
         onConfirm={startCharging}

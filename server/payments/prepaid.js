@@ -92,18 +92,15 @@ function rpcError(error) {
   return new PaymentError(message || "The prepaid request could not be completed. Check its status before retrying.", message || error.code === "23505" ? 409 : 503);
 }
 
-export async function demoOperation(input, auth, db, env = process.env, request = gatewayFetch, ocppFetch = fetch) {
+export async function prepaidOperation(input, auth, db, env = process.env, request = gatewayFetch, ocppFetch = fetch) {
   if (auth.user.role !== "User" || !uuid.test(auth.claims?.virtualId || ""))
     throw new PaymentError("An active DFCCIL user account is required.", 403);
 
   const action = input.operation;
   if (!["create", "status", "start", "stop", "abandon"].includes(action)) throw new PaymentError("Invalid prepaid operation.");
-  const enabled = env.DFCCIL_PREPAID_DEMO_ENABLED === "true";
-  if (action === "create") {
-    if (!enabled) throw new PaymentError("Prepaid demo order creation is disabled.", 503);
-    const allowed = (env.DFCCIL_PREPAID_DEMO_VIRTUAL_IDS || "").split(",").map(id => id.trim());
-    if (!allowed.includes(auth.claims.virtualId)) throw new PaymentError("This account does not have prepaid demo access.", 403);
-  }
+  // Same switch as every other DFCCIL payment: new paid orders need DFCCIL payments enabled.
+  if (action === "create" && env.DFCCIL_PAYMENTS_ENABLED !== "true")
+    throw new PaymentError("DFCCIL payments are currently disabled.", 503);
 
   const config = configuration(env);
   const credential = env.DFCCIL_MOBILE_EPAY_HEADER?.trim();
@@ -305,7 +302,7 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     });
     if (error) throw rpcError(error);
     if (data.created) {
-      await submitReservedPayment(auth, asAttempt(data.attempt), store, config, dfccil, `EV charging demo order ${data.attempt.id}`);
+      await submitReservedPayment(auth, asAttempt(data.attempt), store, config, dfccil, `EV charging order ${data.attempt.id}`);
     }
     return { attempt: await show(await load(data.attempt.id)) };
   }

@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { demoOperation } from "../server/payments/prepaid-demo.js";
+import { prepaidOperation } from "../server/payments/prepaid.js";
 
-test("demo reserves the selected amount and server-priced time, and verifies the exact charge", async () => {
+test("prepaid reserves the selected amount and server-priced time, and verifies the exact charge", async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -45,16 +45,15 @@ test("demo reserves the selected amount and server-priced time, and verifies the
   } finally { await db.close(); }
 });
 
-test("demo creation is gated before contacting payment services", async () => {
+test("paid orders need DFCCIL payments enabled before contacting payment services", async () => {
   const auth = { user: { id: randomUUID(), role: "User" }, claims: { virtualId: randomUUID() } };
   const input = { operation: "create" };
   const never = () => assert.fail("No payment service or database access expected");
-  await assert.rejects(demoOperation(input, auth, {}, {}, never), { status: 503 });
-  await assert.rejects(demoOperation(input, auth, {}, { DFCCIL_PREPAID_DEMO_ENABLED: "true" }, never), { status: 403 });
+  await assert.rejects(prepaidOperation(input, auth, {}, {}, never), { status: 503 });
 });
 
 test("a paid order's limits are copied onto the real OCPP session from the order snapshot", async () => {
-  const { sessionLimits } = await import("../server/payments/prepaid-demo.js");
+  const { sessionLimits } = await import("../server/payments/prepaid.js");
   const now = Date.parse("2026-12-01T12:00:00Z");
   const row = { amount: "50", energy_cap_kwh: "2.353", plan_mode: "amount", plan_value: "50", tariff_id: "t1",
     rate_per_kwh: "18", session_fee: "0", gst_percent: "18" };
@@ -70,8 +69,8 @@ test("a paid order's limits are copied onto the real OCPP session from the order
   assert.equal(time.prepaid_expires_at, "2026-12-01T12:15:00.000Z");
 });
 
-test("an unpaid demo order can be abandoned only when DFCCIL cannot still charge it", async () => {
-  const { abandonVerdict } = await import("../server/payments/prepaid-demo.js");
+test("an unpaid prepaid order can be abandoned only when DFCCIL cannot still charge it", async () => {
+  const { abandonVerdict } = await import("../server/payments/prepaid.js");
   const now = Date.parse("2026-12-01T12:00:00Z");
   const ago = (min) => new Date(now - min * 60000).toISOString();
   const row = { order_id: "ORDER12345", created_at: ago(45) };

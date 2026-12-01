@@ -21,11 +21,11 @@ type PrepaidAttempt = {
 };
 
 async function prepaid(operation: string, values: Record<string, unknown> = {}): Promise<PrepaidAttempt | null> {
-  const response = await protectedRequest({ action: "dfccil-prepaid", operation, demo: true, ...values });
+  const response = await protectedRequest({ action: "dfccil-prepaid", operation, ...values });
   const envelope = await response.json();
   if (!response.ok) {
     if (envelope.error === "Invalid request") {
-      throw new Error("The connected EV-CMS server does not support prepaid demos yet.");
+      throw new Error("The connected EV-CMS server does not support prepaid charging yet.");
     }
     throw new Error(envelope.error || "Unable to check prepaid charging.");
   }
@@ -38,7 +38,7 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
   const [statusReady, setStatusReady] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  const { chargerId, connectorId, planId, amount, requestId, demo } = route.params;
+  const { chargerId, connectorId, planId, amount, requestId, plan } = route.params;
 
   const show = useCallback((next: PrepaidAttempt | null) => {
     setAttempt(next);
@@ -86,7 +86,7 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
   };
 
   const pay = async () => {
-    const current = attempt || await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...demo });
+    const current = attempt || await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
     show(current);
     if (!current?.checkoutUrl || !current.orderId) return;
     const expected = `https://epay.dfccil.com/Payment/Pay/${encodeURIComponent(current.orderId)}`;
