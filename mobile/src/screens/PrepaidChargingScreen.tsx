@@ -146,7 +146,7 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
     <Text>₹{(attempt?.amount ?? amount).toFixed(2)} · Gun {attempt?.connectorId ?? connectorId}</Text>
     {attempt?.orderId ? <Text selectable>DFCCIL order {attempt.orderId}</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
-    {!selectedConnector ? <Text>You have an unresolved order for another gun. Check its status before paying again.</Text> : null}
+    {!selectedConnector ? <Text>You have an earlier order on another charger or gun (Gun {attempt?.connectorId}). Finish it below before starting a new one.</Text> : null}
     {selectedConnector && attempt && attempt.amount !== amount ? <Text>This is your existing order. The amount above is the amount on that order.</Text> : null}
     {attempt?.paymentState === "failed" || attempt?.paymentState === "cancelled" ?
       <Text>Payment {attempt.paymentState}. Go back to choose a plan for a new order.</Text> : null}
@@ -163,12 +163,12 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
       <Meter attempt={attempt} />
       <AppButton title="Done" onPress={() => navigation.goBack()} />
     </> : null}
-    {selectedConnector && (!attempt || attempt.checkoutUrl) ?
+    {!attempt || attempt.checkoutUrl ?
       <AppButton title="Pay with DFCCIL" disabled={busy || !statusReady} onPress={() => { void run(pay); }} /> : null}
-    {selectedConnector && attempt?.paymentState === "paid" && attempt.startState === "waiting" && !attempt.mockState ?
+    {attempt?.paymentState === "paid" && attempt.startState === "waiting" && !attempt.mockState ?
       <AppButton title="Start simulated charging" disabled={busy}
         onPress={() => { void run(async () => show(await prepaid("start", { attemptId: attempt.attemptId }))); }} /> : null}
     <AppButton title="Refresh status" loading={busy} variant="outline"
-      onPress={() => { void run(() => refresh(attempt?.attemptId, selectedConnector && attempt?.paymentState === "pending")); }} />
+      onPress={() => { void run(() => refresh(attempt?.attemptId, attempt?.paymentState === "pending")); }} />
   </ScrollView>;
 }
