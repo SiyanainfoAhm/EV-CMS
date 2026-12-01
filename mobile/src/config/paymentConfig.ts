@@ -1,7 +1,8 @@
 export const paymentConfig = {
   apiBaseUrl: (process.env.EXPO_PUBLIC_API_BASE_URL ?? "").replace(/\/$/, ""),
   supabaseUrl: (process.env.EXPO_PUBLIC_SUPABASE_URL ?? "").replace(/\/$/, ""),
-  gatewayEnabled: process.env.EXPO_PUBLIC_PAYMENT_GATEWAY_ENABLED === "true",
+  /** Razorpay is retired: DFCCIL is the only gateway that may accept real payments. */
+  gatewayEnabled: false,
   /** Publishable Razorpay key only — active gateway is decided by EV_SystemConfig. */
   razorpayKeyId: process.env.EXPO_PUBLIC_RAZORPAY_KEY_ID || "",
   themeColor: process.env.EXPO_PUBLIC_RAZORPAY_THEME_COLOR || "#0B5FFF",

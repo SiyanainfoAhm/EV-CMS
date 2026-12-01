@@ -48,3 +48,22 @@ test("demo creation is gated before contacting payment services", async () => {
   await assert.rejects(demoOperation(input, auth, {}, {}, never), { status: 503 });
   await assert.rejects(demoOperation(input, auth, {}, { DFCCIL_PREPAID_DEMO_ENABLED: "true" }, never), { status: 403 });
 });
+
+test("simulated meter grows with time, bills the tariff snapshot, and stops at the paid cap", async () => {
+  const { simulateSession } = await import("../server/payments/prepaid-demo.js");
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const row = { mock_started_at: new Date(start).toISOString(), mock_stopped_at: null,
+    energy_cap_kwh: 2.354, rate_per_kwh: 18, session_fee: 0, gst_percent: 18, amount: 50 };
+  assert.equal(simulateSession({ ...row, mock_started_at: null }, 60), null);
+  const mid = simulateSession(row, 60, start + 60000);
+  assert.equal(mid.energyKwh, 1);
+  assert.equal(mid.cost, 21.24);
+  assert.equal(mid.powerKw, 60);
+  const done = simulateSession(row, 60, start + 3600000);
+  assert.equal(done.energyKwh, 2.354);
+  assert.ok(done.cost <= 50);
+  assert.equal(done.powerKw, 0);
+  const stopped = simulateSession({ ...row, mock_stopped_at: new Date(start + 30000).toISOString() }, 60, start + 3600000);
+  assert.equal(stopped.energyKwh, 0.5);
+  assert.equal(stopped.stopReason, "user");
+});
