@@ -17,6 +17,7 @@ type PrepaidAttempt = {
   paymentState: "pending" | "paid" | "failed" | "cancelled";
   startState: "waiting" | "starting" | "charging" | "completed";
   sessionId: string | null;
+  startError?: string;
   checkoutUrl: string | null;
 };
 
@@ -110,6 +111,7 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
       <Text>Payment is awaiting verification. Refresh its status before attempting another payment.</Text> : null}
     {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
       <Text>Payment verified. Make sure the gun shows Preparing (cable connected), then start charging. You will not be charged again.</Text> : null}
+    {attempt?.startError ? <Text accessibilityRole="alert">{attempt.startError}</Text> : null}
     {attempt?.startState === "starting" ?
       <Text accessibilityLiveRegion="polite">The charger accepted the start. Waiting for it to begin charging… Refresh status in a moment.</Text> : null}
     {attempt?.startState === "completed" ? <>

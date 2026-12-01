@@ -153,13 +153,25 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
   // Shows the order, adopting a just-started session and resolving the order once its session has ended.
   const show = async (row) => {
     if (!row) return null;
-    if (row.payment_state === "paid" && !row.session_id && row.start_requested_at) row = await adopt(row);
+    let startFailed = false;
+    if (row.payment_state === "paid" && !row.session_id && row.start_requested_at) {
+      row = await adopt(row);
+      // The charger accepted RemoteStart but never began a transaction: release the order so it can be retried.
+      if (!row.session_id && Date.now() - Date.parse(row.start_requested_at) >= START_CLAIM_MS) {
+        console.error(`[prepaid] no session after RemoteStart for order ${row.order_id}`);
+        await update(row.id, { start_requested_at: null });
+        row = await load(row.id);
+        startFailed = true;
+      }
+    }
     const session = row.session_id ? await sessionOf(row.session_id) : null;
     if (row.session_id && session?.status !== "active" && !row.mock_stopped_at) {
       await update(row.id, { mock_stopped_at: new Date().toISOString() });
       row = await load(row.id);
     }
-    return display(row, session);
+    const shown = display(row, session);
+    if (startFailed) shown.startError = "The charger did not begin charging. Your payment is saved; you can try starting again.";
+    return shown;
   };
   // Compare-and-set: stamps `field` only if it still holds the value we read, so concurrent callers can't both win.
   const claim = async (row, field, match, extra = (q) => q) => {
@@ -279,7 +291,7 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       throw new PaymentError("The charger did not accept the start. Your payment is saved; try again.", 502);
     }
     // The charger answers RemoteStart before it sends StartTransaction; wait briefly for the session.
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 8; i++) {
       current = await adopt(await load(current.id));
       if (current.session_id) break;
       await new Promise((r) => setTimeout(r, 1000));
