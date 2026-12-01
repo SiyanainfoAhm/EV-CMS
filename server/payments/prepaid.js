@@ -247,7 +247,7 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       const session = current.session_id ? await sessionOf(current.session_id) : null;
       if (!session || session.status !== "active") return { attempt: await show(current) };
       const { data: charger } = await db.from("EV_Chargers").select("charge_point_id").eq("id", session.charger_id).maybeSingle();
-      const res = await send("remote-stop", { chargePointId: charger?.charge_point_id, transactionId: session.transaction_id, bypassRfid: false });
+      const res = await send("remote-stop", { chargePointId: charger?.charge_point_id, transactionId: session.transaction_id, bypassRfid: true });
       if (!res.ok) throw new PaymentError("The charger did not accept the stop request. Try again.", 502);
       return { attempt: await show(current) };
     }
@@ -278,7 +278,9 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     try {
       const res = await send("remote-start", {
         chargePointId: charger.charge_point_id, connectorId: current.connector_id,
-        idTag: `MOBILE-${auth.user.id}`, userId: auth.user.id, bypassRfid: false,
+        // Same authorisation the web admin uses (ADMIN-BYPASS + owning user): the deployed gateway cannot look up
+        // MOBILE-{userId} tags. Only this server path sends it, and only after DFCCIL has verified the payment.
+        userId: auth.user.id, bypassRfid: true,
         prepaidPaid: true, paymentId: current.order_id,
       });
       const body = await res.json().catch(() => ({}));
