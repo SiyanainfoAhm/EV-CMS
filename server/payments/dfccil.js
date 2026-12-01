@@ -405,6 +405,17 @@ export async function verifyPaymentStatus(auth, attempt, store, config = configu
   if (!claimed.check) return a;
   if (!validOrder(a.order_id) || a.app_id !== config.appId)
     throw new PaymentError("Invalid payment verification reference", 503);
+  const result = await fetchGatewayStatus(a, config, request);
+  return store.finalizeStatus(a, {
+    orderId: result.orderId, appId: result.appId, amount: result.amount,
+    status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
+  });
+}
+
+/** Fetches and validates DFCCIL's current status for an order the caller owns. */
+export async function fetchGatewayStatus(a, config = configuration(), request = gatewayFetch) {
+  if (!validOrder(a.order_id) || a.app_id !== config.appId)
+    throw new PaymentError("Invalid payment verification reference", 503);
   let result;
   try {
     const response = await request(`${config.baseUrl}/Payment/Status/${encodeURIComponent(a.order_id)}`, {
@@ -425,8 +436,5 @@ export async function verifyPaymentStatus(auth, attempt, store, config = configu
       result.amount <= 0 || result.amount !== Number(a.amount) ||
       (result.hasReceipt !== undefined && typeof result.hasReceipt !== "boolean"))
     throw new PaymentError("Gateway payment details do not match this bill. Contact support before paying again.", 502);
-  return store.finalizeStatus(a, {
-    orderId: result.orderId, appId: result.appId, amount: result.amount,
-    status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
-  });
+  return result;
 }

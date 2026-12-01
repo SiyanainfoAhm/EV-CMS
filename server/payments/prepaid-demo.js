@@ -1,4 +1,4 @@
-import { configuration, PaymentError, submitReservedPayment, uuid, verifyPaymentStatus } from "./dfccil.js";
+import { configuration, fetchGatewayStatus, PaymentError, submitReservedPayment, uuid, verifyPaymentStatus } from "./dfccil.js";
 import { gatewayFetch } from "./gateway-fetch.js";
 
 const ledger = "EV_DfccilDemoOrders";
@@ -38,19 +38,18 @@ export function simulateSession(row, powerKw, now = Date.now()) {
 }
 
 export const ABANDON_AFTER_MS = 30 * 60000;
-const STATUS_FRESH_MS = 2 * 60000;
 
 /**
  * Whether an unpaid order may be closed so a new one can be created. Only allowed when a fresh
  * DFCCIL status check shows the gateway closed it, or the checkout was never started and is old
  * enough that the gateway session has lapsed. Anything that may still be charged is kept open.
  */
-export function abandonVerdict(row, now = Date.now()) {
-  const status = row.reported_status;
+export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
+  const status = gatewayStatus;
   if (["TIMEOUT", "AMOUNT_MISMATCH"].includes(status)) return { ok: true, state: "failed" };
   if (status === "PaymentLinkUsed")
     return { ok: false, message: "DFCCIL shows a payment in progress on this order. Wait for it to finish, then refresh." };
-  if (row.order_id && !(row.status_checked_at && now - Date.parse(row.status_checked_at) < STATUS_FRESH_MS))
+  if (row.order_id && !status)
     return { ok: false, message: "DFCCIL status could not be confirmed just now. Refresh status and try again." };
   const age = now - Date.parse(row.created_at);
   if (age < ABANDON_AFTER_MS) {
@@ -176,11 +175,19 @@ export async function demoOperation(input, auth, db, env = process.env, request 
   if (action === "abandon") {
     if (!uuid.test(input.attemptId || "")) throw new PaymentError("Invalid prepaid reference.");
     let row = await load(input.attemptId);
-    if (row.payment_state === "pending" && row.order_id)
-      await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil);
-    row = await load(row.id);
+    let gatewayStatus = null;
+    if (row.payment_state === "pending" && row.order_id) {
+      // Always ask DFCCIL now; never close an order on a stale or throttled status.
+      const result = await fetchGatewayStatus(asAttempt(row), config, dfccil);
+      gatewayStatus = result.status;
+      await store.finalizeStatus(row, {
+        orderId: result.orderId, appId: result.appId, amount: result.amount,
+        status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
+      });
+      row = await load(row.id);
+    }
     if (row.payment_state !== "pending") return { attempt: await show(row) };
-    const verdict = abandonVerdict(row);
+    const verdict = abandonVerdict(row, gatewayStatus);
     if (!verdict.ok) throw new PaymentError(verdict.message, 409);
     const { error } = await db.from(ledger).update({ payment_state: verdict.state })
       .eq("id", row.id).eq("user_id", auth.user.id).eq("payment_state", "pending");
