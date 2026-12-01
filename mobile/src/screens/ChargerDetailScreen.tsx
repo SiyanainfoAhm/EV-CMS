@@ -21,7 +21,7 @@ import * as chargerService from "../services/chargerService";
 import * as chargingService from "../services/chargingService";
 import * as tariffService from "../services/tariffService";
 import { useAuth } from "../context/AuthContext";
-import { dfccilPaymentsEnabled, dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
+import { dfccilPaymentsEnabled } from "../config/dfccilPaymentConfig";
 import { isMobileEndUser } from "../utils/rfpRoles";
 import { showChargingErrorAlert } from "../utils/chargingErrors";
 import { useSupabaseRealtime } from "../hooks/useSupabaseRealtime";
@@ -272,16 +272,6 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
               </View>
             )}
 
-            {dfccilPaymentTestEnabled ? (
-              <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
-                <AppButton
-                  title="Test real DFCCIL payment · ₹1"
-                  onPress={() => navigation.navigate("ProductionPaymentTest")}
-                  disabled={busy}
-                  variant="outline"
-                />
-              </View>
-            ) : null}
             {!canCharge ? <AdminNoticeBanner /> : null}
           </>
         ) : !error ? (
