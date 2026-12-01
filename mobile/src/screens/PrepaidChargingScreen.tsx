@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, Text } from "react-native";
-import { openDfccilCheckout } from "../services/dfccilPaymentService";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import Header from "../components/Header";
-import AppButton from "../components/AppButton";
+import { openDfccilCheckout } from "../services/dfccilPaymentService";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import { protectedRequest } from "../utils/ssoTransport";
+import { colors } from "../theme/colors";
 
 type Props = NativeStackScreenProps<RootStackParamList, "PrepaidCharging">;
 type PrepaidAttempt = {
@@ -33,117 +32,124 @@ async function prepaid(operation: string, values: Record<string, unknown> = {}):
   return JSON.parse(envelope.body).attempt;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Asks the user a yes/no question; resolves true for the action button. */
+const ask = (title: string, body: string, action: string) =>
+  new Promise<boolean>((resolve) =>
+    Alert.alert(title, body, [
+      { text: "Later", style: "cancel", onPress: () => resolve(false) },
+      { text: action, onPress: () => resolve(true) },
+    ], { cancelable: false }));
+
+/**
+ * Pay-then-charge runs in the background behind a spinner: it opens the DFCCIL checkout, verifies the
+ * payment, starts charging and hands over to Live Session. The user only sees a prompt when they must act.
+ */
 export default function PrepaidChargingScreen({ navigation, route }: Props) {
-  const [attempt, setAttempt] = useState<PrepaidAttempt | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [statusReady, setStatusReady] = useState(false);
-  const [error, setError] = useState("");
-  const inFlight = useRef(false);
+  const [message, setMessage] = useState("Opening DFCCIL payment…");
+  const finished = useRef(false);
   const { chargerId, connectorId, planId, amount, requestId, plan } = route.params;
 
-  const show = useCallback((next: PrepaidAttempt | null) => {
-    setAttempt(next);
-  }, []);
-
-  const run = useCallback(async (work: () => Promise<void>) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setError("");
-    try { await work(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Unable to check prepaid charging."); }
-    finally { inFlight.current = false; setBusy(false); }
-  }, []);
-
-  // Continue to payment opens DFCCIL straight away: with no open order, create it and go to checkout immediately.
-  // This screen only stays behind to verify the payment and start charging (then Live Session takes over).
-  const autoPaid = useRef(false);
   useEffect(() => {
-    void run(async () => {
-      const current = await prepaid("status");
-      show(current);
-      setStatusReady(true);
-      if (!current && !autoPaid.current) {
-        autoPaid.current = true;
-        await pay(null);
+    const leave = (title?: string, body?: string) => {
+      if (finished.current) return;
+      finished.current = true;
+      if (title) Alert.alert(title, body);
+      navigation.goBack();
+    };
+    const goLive = () => {
+      if (finished.current) return;
+      finished.current = true;
+      navigation.replace("LiveSession");
+    };
+    const poll = async (id: string, keepWaiting: (a: PrepaidAttempt | null) => boolean, tries: number) => {
+      let current = await prepaid("status", { attemptId: id });
+      for (let i = 0; i < tries && keepWaiting(current) && !finished.current; i++) {
+        await sleep(3000);
+        current = await prepaid("status", { attemptId: id });
       }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [run, show]);
+      return current;
+    };
 
-  // Once the real OCPP session is linked, the regular Live Session screen takes over.
-  useEffect(() => {
-    if (attempt?.startState === "charging") navigation.replace("LiveSession");
-  }, [attempt?.startState, navigation]);
+    const flow = async (): Promise<void> => {
+      // Resume an open order (never pay twice); otherwise create the order for the chosen plan.
+      let current = await prepaid("status")
+        ?? await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
 
-  useEffect(() => {
-    if (attempt?.startState !== "starting") return;
-    const id = attempt.attemptId;
-    const timer = setInterval(() => {
-      if (!inFlight.current) prepaid("status", { attemptId: id }).then(show).catch(() => {});
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [attempt?.startState, attempt?.attemptId, show]);
+      while (!finished.current) {
+        if (!current) return leave();
+        if (current.startState === "charging") return goLive();
+        if (current.startState === "completed") return leave();
+        if (current.paymentState === "failed" || current.paymentState === "cancelled")
+          return leave(`Payment ${current.paymentState}`, "Charging was not started. Choose a plan to try again.");
 
-  const refresh = async (id?: string, startAfterPayment = false) => {
-    setStatusReady(false);
-    const current = await prepaid("status", id ? { attemptId: id } : {});
-    show(current);
-    setStatusReady(true);
-    if (startAfterPayment && current?.paymentState === "paid" && current.startState === "waiting") {
-      show(await prepaid("start", { attemptId: current.attemptId }));
-    }
-  };
+        if (current.paymentState === "pending") {
+          if (current.checkoutUrl && current.orderId) {
+            const expected = `https://epay.dfccil.com/Payment/Pay/${encodeURIComponent(current.orderId)}`;
+            if (current.checkoutUrl !== expected) throw new Error("Unexpected DFCCIL checkout address.");
+            setMessage("Opening DFCCIL payment…");
+            await openDfccilCheckout({ kind: "prepaid", attemptId: current.attemptId }, "in.dfccil.evcms://payments/prepaid/return");
+          }
+          setMessage("Verifying payment…");
+          current = await poll(current.attemptId, (a) => a?.paymentState === "pending", 4);
+          if (current?.paymentState === "pending") {
+            const again = current.checkoutUrl
+              ? await ask("Payment not completed", "The DFCCIL payment was not completed.", "Pay now")
+              : await ask("Payment not confirmed yet", "DFCCIL hasn't confirmed this payment yet. Please don't pay again.", "Check again");
+            if (!again) return leave();
+            if (!current.checkoutUrl) current = await prepaid("status", { attemptId: current.attemptId });
+          }
+          continue;
+        }
 
-  const pay = async (existing: PrepaidAttempt | null = attempt) => {
-    const current = existing || await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
-    show(current);
-    if (!current?.checkoutUrl || !current.orderId) return;
-    const expected = `https://epay.dfccil.com/Payment/Pay/${encodeURIComponent(current.orderId)}`;
-    if (current.checkoutUrl !== expected) throw new Error("Unexpected DFCCIL checkout address.");
-    await openDfccilCheckout({ kind: "prepaid", attemptId: current.attemptId }, "in.dfccil.evcms://payments/prepaid/return");
-    await refresh(current.attemptId, true);
-  };
+        // Paid: start charging on the charger (no second payment).
+        let startError = "";
+        const attemptId = current.attemptId;
+        if (current.startState === "waiting") {
+          setMessage("Payment verified. Starting charging…");
+          try { current = await prepaid("start", { attemptId }); }
+          catch (e) {
+            startError = e instanceof Error ? e.message : "The charger did not start.";
+            current = await prepaid("status", { attemptId });
+          }
+        }
+        if (current?.startState === "starting") {
+          setMessage("Waiting for the charger to begin…");
+          current = await poll(current.attemptId, (a) => a?.startState === "starting", 25);
+        }
+        if (current?.paymentState === "paid" && current.startState === "waiting") {
+          const again = await ask("Couldn't start charging",
+            `${startError || current.startError || "The charger did not begin charging."} Your payment is saved.`, "Retry");
+          if (!again) return leave();
+        }
+      }
+    };
 
-  const selectedConnector = !attempt || (attempt.chargerId === chargerId && attempt.connectorId === connectorId);
-  return <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
-    <Header title="Prepaid charging" onBack={() => navigation.goBack()} />
-    <Text>DFCCIL charges the amount shown. Charging starts on the charger once the payment is verified.</Text>
-    <Text>₹{(attempt?.amount ?? amount).toFixed(2)} · Gun {attempt?.connectorId ?? connectorId}</Text>
-    {attempt?.orderId ? <Text selectable>DFCCIL order {attempt.orderId}</Text> : null}
-    {error ? <Text accessibilityRole="alert">{error}</Text> : null}
-    {!selectedConnector ? <Text>You have an earlier order on another charger or gun (Gun {attempt?.connectorId}). Finish it below before starting a new one.</Text> : null}
-    {selectedConnector && attempt && attempt.amount !== amount ? <Text>This is your existing order. The amount above is the amount on that order.</Text> : null}
-    {attempt?.paymentState === "failed" || attempt?.paymentState === "cancelled" ?
-      <Text>Payment {attempt.paymentState}. Go back to choose a plan for a new order.</Text> : null}
-    {attempt?.paymentState === "pending" && !attempt.checkoutUrl ?
-      <Text>Payment is awaiting verification. Refresh its status before attempting another payment.</Text> : null}
-    {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
-      <Text>Payment verified. Make sure the gun shows Preparing (cable connected), then start charging. You will not be charged again.</Text> : null}
-    {attempt?.startError ? <Text accessibilityRole="alert">{attempt.startError}</Text> : null}
-    {attempt?.startState === "starting" ?
-      <Text accessibilityLiveRegion="polite">The charger accepted the start. Waiting for it to begin charging… Refresh status in a moment.</Text> : null}
-    {attempt?.startState === "completed" ? <>
-      <Text accessibilityLiveRegion="polite">Charging session completed · Paid ₹{attempt.amount.toFixed(2)} via DFCCIL</Text>
-      <AppButton title="Done" onPress={() => navigation.goBack()} />
-    </> : null}
-    {!attempt || attempt.checkoutUrl ?
-      <AppButton title="Pay with DFCCIL" disabled={busy || !statusReady} onPress={() => { void run(() => pay()); }} /> : null}
-    {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
-      <AppButton title="Start charging" disabled={busy}
-        onPress={() => { void run(async () => show(await prepaid("start", { attemptId: attempt.attemptId }))); }} /> : null}
-    {attempt?.paymentState === "pending" ?
-      <AppButton title="Abandon this order" variant="outline" disabled={busy}
-        onPress={() => Alert.alert("Abandon this order?",
-          "Only do this if you have not paid. EV-CMS first checks with DFCCIL and keeps the order if it may still be charged.",
-          [{ text: "Keep order", style: "cancel" },
-           { text: "Abandon", style: "destructive", onPress: () => { void run(async () => {
-             const closed = await prepaid("abandon", { attemptId: attempt.attemptId });
-             if (closed?.paymentState === "paid") { show(closed); return; }
-             Alert.alert("Order abandoned", "Choose a plan again to start a new order.");
-             navigation.goBack();
-           }); } }])} /> : null}
-    <AppButton title="Refresh status" loading={busy} variant="outline"
-      onPress={() => { void run(() => refresh(attempt?.attemptId, attempt?.paymentState === "pending")); }} />
-  </ScrollView>;
+    const runFlow = async (): Promise<void> => {
+      try { await flow(); }
+      catch (e) {
+        if (finished.current) return;
+        const again = await ask("Something went wrong",
+          `${e instanceof Error ? e.message : "Unable to complete prepaid charging."} If you paid, your payment is saved.`, "Retry");
+        if (again) return runFlow();
+        leave();
+      }
+    };
+    void runFlow();
+    return () => { finished.current = true; };
+    // Runs once per opened payment; route params are fixed for this screen.
+  }, []);
+
+  return (
+    <View style={styles.root} accessibilityLiveRegion="polite">
+      <ActivityIndicator size="large" color={colors.emerald} />
+      <Text style={styles.message}>{message}</Text>
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 24, backgroundColor: colors.background },
+  message: { color: colors.textMuted, fontSize: 15, textAlign: "center" },
+});
