@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
-import { colors } from "../theme/colors";
+import { Alert, ScrollView, Text } from "react-native";
 import { openDfccilCheckout } from "../services/dfccilPaymentService";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import Header from "../components/Header";
@@ -16,56 +15,10 @@ type PrepaidAttempt = {
   orderId: string | null;
   amount: number;
   paymentState: "pending" | "paid" | "failed" | "cancelled";
-  startState: "waiting" | "dispatching" | "started" | "reconciliation";
+  startState: "waiting" | "starting" | "charging" | "completed";
+  sessionId: string | null;
   checkoutUrl: string | null;
-  mockState: "charging" | "completed" | null;
-  session: {
-    powerKw: number;
-    energyKwh: number;
-    capKwh: number;
-    cost: number;
-    elapsedSeconds: number;
-    stopReason: "limit" | "user" | null;
-  } | null;
 };
-
-const clock = (seconds: number) =>
-  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-
-function Meter({ attempt }: { attempt: PrepaidAttempt }) {
-  const s = attempt.session;
-  if (!s) return null;
-  const pct = Math.min(100, s.capKwh ? (s.energyKwh / s.capKwh) * 100 : 0);
-  const live = attempt.mockState === "charging";
-  return <View style={styles.card} accessibilityLiveRegion="polite">
-    <Text style={styles.label}>{live ? "Charging (simulated)" :
-      s.stopReason === "limit" ? "Completed: paid limit reached" : "Completed: stopped by you"}</Text>
-    <Text style={styles.big}>{s.energyKwh.toFixed(3)} kWh</Text>
-    <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
-    <Text style={styles.muted}>of {s.capKwh.toFixed(3)} kWh paid for</Text>
-    <View style={styles.row}>
-      <Stat label="Power" value={`${s.powerKw.toFixed(1)} kW`} />
-      <Stat label="Time" value={clock(s.elapsedSeconds)} />
-      <Stat label="Cost" value={`₹${s.cost.toFixed(2)}`} />
-    </View>
-    {!live ? <Text style={styles.muted}>Paid ₹{attempt.amount.toFixed(2)} via DFCCIL · used ₹{s.cost.toFixed(2)}</Text> : null}
-  </View>;
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return <View style={{ flex: 1 }}><Text style={styles.muted}>{label}</Text><Text style={styles.stat}>{value}</Text></View>;
-}
-
-const styles = StyleSheet.create({
-  card: { backgroundColor: colors.card, borderRadius: 16, padding: 16, gap: 8, borderWidth: 1, borderColor: colors.border },
-  label: { color: colors.emerald, fontWeight: "600" },
-  big: { fontSize: 32, fontWeight: "700", color: colors.text },
-  track: { height: 8, borderRadius: 4, backgroundColor: colors.emeraldMuted, overflow: "hidden" },
-  fill: { height: 8, backgroundColor: colors.emerald },
-  muted: { color: colors.textMuted },
-  row: { flexDirection: "row", marginTop: 8 },
-  stat: { fontSize: 16, fontWeight: "600", color: colors.text },
-});
 
 async function prepaid(operation: string, values: Record<string, unknown> = {}): Promise<PrepaidAttempt | null> {
   const response = await protectedRequest({ action: "dfccil-prepaid", operation, demo: true, ...values });
@@ -108,23 +61,26 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
     });
   }, [run, show]);
 
-  // Poll the server-side meter while the simulated session runs; the server auto-stops at the paid cap.
+  // Once the real OCPP session is linked, the regular Live Session screen takes over.
   useEffect(() => {
-    if (attempt?.mockState !== "charging") return;
+    if (attempt?.startState === "charging") navigation.replace("LiveSession");
+  }, [attempt?.startState, navigation]);
+
+  useEffect(() => {
+    if (attempt?.startState !== "starting") return;
     const id = attempt.attemptId;
     const timer = setInterval(() => {
-      if (inFlight.current) return;
-      prepaid("status", { attemptId: id }).then(show).catch(() => {});
+      if (!inFlight.current) prepaid("status", { attemptId: id }).then(show).catch(() => {});
     }, 3000);
     return () => clearInterval(timer);
-  }, [attempt?.mockState, attempt?.attemptId, show]);
+  }, [attempt?.startState, attempt?.attemptId, show]);
 
   const refresh = async (id?: string, startAfterPayment = false) => {
     setStatusReady(false);
     const current = await prepaid("status", id ? { attemptId: id } : {});
     show(current);
     setStatusReady(true);
-    if (startAfterPayment && current?.paymentState === "paid" && current.startState === "waiting" && !current.mockState) {
+    if (startAfterPayment && current?.paymentState === "paid" && current.startState === "waiting") {
       show(await prepaid("start", { attemptId: current.attemptId }));
     }
   };
@@ -141,8 +97,8 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
 
   const selectedConnector = !attempt || (attempt.chargerId === chargerId && attempt.connectorId === connectorId);
   return <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
-    <Header title="Demo prepaid charging" onBack={() => navigation.goBack()} />
-    <Text>DFCCIL charges the amount shown. EV-CMS simulates OCPP charging after verifying payment.</Text>
+    <Header title="Prepaid charging" onBack={() => navigation.goBack()} />
+    <Text>DFCCIL charges the amount shown. Charging starts on the charger once the payment is verified.</Text>
     <Text>₹{(attempt?.amount ?? amount).toFixed(2)} · Gun {attempt?.connectorId ?? connectorId}</Text>
     {attempt?.orderId ? <Text selectable>DFCCIL order {attempt.orderId}</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
@@ -152,21 +108,18 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
       <Text>Payment {attempt.paymentState}. Go back to choose a plan for a new order.</Text> : null}
     {attempt?.paymentState === "pending" && !attempt.checkoutUrl ?
       <Text>Payment is awaiting verification. Refresh its status before attempting another payment.</Text> : null}
-    {attempt?.paymentState === "paid" && attempt.startState === "waiting" && !attempt.mockState ?
-      <Text>Payment verified. You can start the simulation without paying again.</Text> : null}
-    {attempt?.mockState === "charging" ? <>
-      <Meter attempt={attempt} />
-      <AppButton title="Stop simulated charging" disabled={busy}
-        onPress={() => { void run(async () => show(await prepaid("stop", { attemptId: attempt.attemptId }))); }} />
-    </> : null}
-    {attempt?.mockState === "completed" ? <>
-      <Meter attempt={attempt} />
+    {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
+      <Text>Payment verified. Make sure the gun shows Preparing (cable connected), then start charging. You will not be charged again.</Text> : null}
+    {attempt?.startState === "starting" ?
+      <Text accessibilityLiveRegion="polite">The charger accepted the start. Waiting for it to begin charging… Refresh status in a moment.</Text> : null}
+    {attempt?.startState === "completed" ? <>
+      <Text accessibilityLiveRegion="polite">Charging session completed · Paid ₹{attempt.amount.toFixed(2)} via DFCCIL</Text>
       <AppButton title="Done" onPress={() => navigation.goBack()} />
     </> : null}
     {!attempt || attempt.checkoutUrl ?
       <AppButton title="Pay with DFCCIL" disabled={busy || !statusReady} onPress={() => { void run(pay); }} /> : null}
-    {attempt?.paymentState === "paid" && attempt.startState === "waiting" && !attempt.mockState ?
-      <AppButton title="Start simulated charging" disabled={busy}
+    {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
+      <AppButton title="Start charging" disabled={busy}
         onPress={() => { void run(async () => show(await prepaid("start", { attemptId: attempt.attemptId }))); }} /> : null}
     {attempt?.paymentState === "pending" ?
       <AppButton title="Abandon this order" variant="outline" disabled={busy}

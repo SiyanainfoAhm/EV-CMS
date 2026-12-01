@@ -17,6 +17,10 @@ test("demo reserves the selected amount and server-priced time, and verifies the
       CREATE TABLE "EV_ChargerConnectors"(charger_id uuid,connector_id integer,PRIMARY KEY(charger_id,connector_id));
     `);
     await db.exec(await readFile(new URL("../supabase/migrations/20261201_dfccil_prepaid_demo.sql", import.meta.url), "utf8"));
+    await db.exec('CREATE TABLE "EV_ChargingSessions"(id uuid PRIMARY KEY)');
+    await db.exec('ALTER TABLE "EV_Chargers" ADD COLUMN charge_point_id text UNIQUE, ADD COLUMN name text, ADD COLUMN manufacturer text, ADD COLUMN model text, ADD COLUMN charger_type text, ADD COLUMN status text, ADD COLUMN location text, ADD COLUMN is_simulated boolean, ADD COLUMN allow_admin_bypass boolean, ALTER COLUMN id SET DEFAULT gen_random_uuid()');
+    await db.exec('ALTER TABLE "EV_ChargerConnectors" ADD COLUMN connector_type text, ADD COLUMN max_power_kw numeric, ADD COLUMN status text');
+    await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_ocpp_start.sql", import.meta.url), "utf8"));
     const ids = Array.from({ length: 6 }, () => randomUUID());
     const [user, subject, other, otherSubject, charger, tariff] = ids;
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\'),($3,$4,\'User\',\'active\')', ids.slice(0, 4));
@@ -49,23 +53,21 @@ test("demo creation is gated before contacting payment services", async () => {
   await assert.rejects(demoOperation(input, auth, {}, { DFCCIL_PREPAID_DEMO_ENABLED: "true" }, never), { status: 403 });
 });
 
-test("simulated meter grows with time, bills the tariff snapshot, and stops at the paid cap", async () => {
-  const { simulateSession } = await import("../server/payments/prepaid-demo.js");
-  const start = Date.parse("2026-12-01T00:00:00Z");
-  const row = { mock_started_at: new Date(start).toISOString(), mock_stopped_at: null,
-    energy_cap_kwh: 2.354, rate_per_kwh: 18, session_fee: 0, gst_percent: 18, amount: 50 };
-  assert.equal(simulateSession({ ...row, mock_started_at: null }, 60), null);
-  const mid = simulateSession(row, 60, start + 60000);
-  assert.equal(mid.energyKwh, 1);
-  assert.equal(mid.cost, 21.24);
-  assert.equal(mid.powerKw, 60);
-  const done = simulateSession(row, 60, start + 3600000);
-  assert.equal(done.energyKwh, 2.354);
-  assert.ok(done.cost <= 50);
-  assert.equal(done.powerKw, 0);
-  const stopped = simulateSession({ ...row, mock_stopped_at: new Date(start + 30000).toISOString() }, 60, start + 3600000);
-  assert.equal(stopped.energyKwh, 0.5);
-  assert.equal(stopped.stopReason, "user");
+test("a paid order's limits are copied onto the real OCPP session from the order snapshot", async () => {
+  const { sessionLimits } = await import("../server/payments/prepaid-demo.js");
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const row = { amount: "50", energy_cap_kwh: "2.353", plan_mode: "amount", plan_value: "50", tariff_id: "t1",
+    rate_per_kwh: "18", session_fee: "0", gst_percent: "18" };
+  const amount = sessionLimits(row, now);
+  assert.equal(amount.payment_mode, "prepaid");
+  assert.equal(amount.payment_status, "paid");
+  assert.equal(amount.amount_due, 0);
+  assert.equal(amount.prepaid_energy_cap_kwh, 2.353);
+  assert.equal(amount.prepaid_total_inr, 50);
+  assert.equal(amount.prepaid_expires_at, undefined);
+  const time = sessionLimits({ ...row, plan_mode: "time", plan_value: "15" }, now);
+  assert.equal(time.prepaid_duration_minutes, 15);
+  assert.equal(time.prepaid_expires_at, "2026-12-01T12:15:00.000Z");
 });
 
 test("an unpaid demo order can be abandoned only when DFCCIL cannot still charge it", async () => {

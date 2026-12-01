@@ -12,7 +12,8 @@
     "test:client": "node scripts/ocpp-test-client.mjs",
     "fly:deploy": "fly deploy",
     "fly:logs": "fly logs",
-    "fly:status": "fly status"
+    "fly:status": "fly status",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
