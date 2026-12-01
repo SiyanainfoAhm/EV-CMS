@@ -102,6 +102,12 @@ function html(message, link = "") {
     "<p>Check the payment status in EV-CMS before making another payment.</p></body></html>"
   );
 }
+// Sends the in-app browser straight back to the app; the page body is only a fallback if the redirect is blocked.
+// The app never trusts this return: it verifies the payment with the server, which asks DFCCIL.
+function backToApp(res, link, message) {
+  res.setHeader("Location", link.replaceAll("&amp;", "&"));
+  return res.status(302).send(html(message, link));
+}
 export async function returnPayment(req, res) {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader(
@@ -116,15 +122,18 @@ export async function returnPayment(req, res) {
   }
   const orders = new URL(req.url, "https://callback.invalid").searchParams.getAll("orderId");
   if (orders.length === 1 && validOrder(orders[0])) {
-    try {
-      const { data } = await database().from("EV_DfccilDemoOrders")
-        .select("id").eq("order_id", orders[0]).maybeSingle();
-      if (data) return res.status(200).send(html(
-        "Return to EV-CMS to verify your payment and start simulated charging.",
-        "in.dfccil.evcms://payments/prepaid/return",
-      ));
-    } catch {
-      // Older deployments without the prepaid ledger still serve the existing return flow.
+    // Retry once so a transient lookup failure doesn't send a prepaid order down the bill-payment path.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { data, error } = await database().from("EV_DfccilDemoOrders")
+          .select("id").eq("order_id", orders[0]).maybeSingle();
+        if (error) throw error;
+        if (data) return backToApp(res, "in.dfccil.evcms://payments/prepaid/return",
+          "Returning to EV-CMS to verify your payment and start charging.");
+        break;
+      } catch (e) {
+        console.error("[payments] prepaid return lookup failed", e?.message || e);
+      }
     }
   }
   try {
@@ -133,25 +142,23 @@ export async function returnPayment(req, res) {
       throw new PaymentError("Invalid payment reference", 503);
     const target = new URL(RETURN_URI);
     target.searchParams.set("attemptId", result.attemptId);
-    return res
-      .status(200)
-      .send(
-        html(
-          result.verified
-            ? "Your payment is verified."
-            : "The gateway return was received. Payment confirmation is pending verification.",
-          target.toString().replaceAll("&", "&amp;"),
-        ),
-      );
+    return backToApp(res, target.toString().replaceAll("&", "&amp;"),
+      result.verified
+        ? "Your payment is verified."
+        : "The gateway return was received. Payment confirmation is pending verification.");
   } catch (error) {
+    if (error.status === 404)
+      return backToApp(res, "in.dfccil.evcms://payments/production-test/return",
+        "Returning to EV-CMS. Refresh the payment status there.");
+    console.error("[payments] return could not be processed", error?.message || error);
     return res
       .status(error.status || 503)
       .send(
         html(
           error.status === 404
             ? "This reference is not a charging-bill payment. For a standalone test, return to its test screen and refresh status."
-            : "The payment return could not be processed.",
-          error.status === 404 ? "in.dfccil.evcms://payments/production-test/return" : undefined,
+            : "The payment return could not be processed. Return to EV-CMS and refresh the payment status.",
+          "in.dfccil.evcms://payments/prepaid/return",
         ),
       );
   }
