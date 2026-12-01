@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../theme/colors";
 import { openDfccilCheckout } from "../services/dfccilPaymentService";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -168,6 +168,17 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
     {attempt?.paymentState === "paid" && attempt.startState === "waiting" && !attempt.mockState ?
       <AppButton title="Start simulated charging" disabled={busy}
         onPress={() => { void run(async () => show(await prepaid("start", { attemptId: attempt.attemptId }))); }} /> : null}
+    {attempt?.paymentState === "pending" ?
+      <AppButton title="Abandon this order" variant="outline" disabled={busy}
+        onPress={() => Alert.alert("Abandon this order?",
+          "Only do this if you have not paid. EV-CMS first checks with DFCCIL and keeps the order if it may still be charged.",
+          [{ text: "Keep order", style: "cancel" },
+           { text: "Abandon", style: "destructive", onPress: () => { void run(async () => {
+             const closed = await prepaid("abandon", { attemptId: attempt.attemptId });
+             if (closed?.paymentState === "paid") { show(closed); return; }
+             Alert.alert("Order abandoned", "Choose a plan again to start a new order.");
+             navigation.goBack();
+           }); } }])} /> : null}
     <AppButton title="Refresh status" loading={busy} variant="outline"
       onPress={() => { void run(() => refresh(attempt?.attemptId, attempt?.paymentState === "pending")); }} />
   </ScrollView>;

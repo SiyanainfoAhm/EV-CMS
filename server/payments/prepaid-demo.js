@@ -37,6 +37,29 @@ export function simulateSession(row, powerKw, now = Date.now()) {
   };
 }
 
+export const ABANDON_AFTER_MS = 30 * 60000;
+const STATUS_FRESH_MS = 2 * 60000;
+
+/**
+ * Whether an unpaid order may be closed so a new one can be created. Only allowed when a fresh
+ * DFCCIL status check shows the gateway closed it, or the checkout was never started and is old
+ * enough that the gateway session has lapsed. Anything that may still be charged is kept open.
+ */
+export function abandonVerdict(row, now = Date.now()) {
+  const status = row.reported_status;
+  if (["TIMEOUT", "AMOUNT_MISMATCH"].includes(status)) return { ok: true, state: "failed" };
+  if (status === "PaymentLinkUsed")
+    return { ok: false, message: "DFCCIL shows a payment in progress on this order. Wait for it to finish, then refresh." };
+  if (row.order_id && !(row.status_checked_at && now - Date.parse(row.status_checked_at) < STATUS_FRESH_MS))
+    return { ok: false, message: "DFCCIL status could not be confirmed just now. Refresh status and try again." };
+  const age = now - Date.parse(row.created_at);
+  if (age < ABANDON_AFTER_MS) {
+    const minutes = Math.ceil((ABANDON_AFTER_MS - age) / 60000);
+    return { ok: false, message: `This order can still be paid. If you don't want it, you can abandon it in ${minutes} min.` };
+  }
+  return { ok: true, state: "cancelled" };
+}
+
 function display(row, powerKw) {
   if (!row) return null;
   return {
@@ -73,7 +96,7 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     throw new PaymentError("An active DFCCIL user account is required.", 403);
 
   const action = input.operation;
-  if (!["create", "status", "start", "stop"].includes(action)) throw new PaymentError("Invalid prepaid operation.");
+  if (!["create", "status", "start", "stop", "abandon"].includes(action)) throw new PaymentError("Invalid prepaid operation.");
   const enabled = env.DFCCIL_PREPAID_DEMO_ENABLED === "true";
   if (action === "create") {
     if (!enabled) throw new PaymentError("Prepaid demo order creation is disabled.", 503);
@@ -148,6 +171,21 @@ export async function demoOperation(input, auth, db, env = process.env, request 
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
     const row = await load(input.attemptId);
     return { attempt: row ? await show(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null };
+  }
+
+  if (action === "abandon") {
+    if (!uuid.test(input.attemptId || "")) throw new PaymentError("Invalid prepaid reference.");
+    let row = await load(input.attemptId);
+    if (row.payment_state === "pending" && row.order_id)
+      await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil);
+    row = await load(row.id);
+    if (row.payment_state !== "pending") return { attempt: await show(row) };
+    const verdict = abandonVerdict(row);
+    if (!verdict.ok) throw new PaymentError(verdict.message, 409);
+    const { error } = await db.from(ledger).update({ payment_state: verdict.state })
+      .eq("id", row.id).eq("user_id", auth.user.id).eq("payment_state", "pending");
+    if (error) throw rpcError(error);
+    return { attempt: await show(await load(row.id)) };
   }
 
   if (action !== "create") {
