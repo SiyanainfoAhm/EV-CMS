@@ -55,11 +55,20 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
     finally { inFlight.current = false; setBusy(false); }
   }, []);
 
+  // Continue to payment opens DFCCIL straight away: with no open order, create it and go to checkout immediately.
+  // This screen only stays behind to verify the payment and start charging (then Live Session takes over).
+  const autoPaid = useRef(false);
   useEffect(() => {
     void run(async () => {
-      show(await prepaid("status"));
+      const current = await prepaid("status");
+      show(current);
       setStatusReady(true);
+      if (!current && !autoPaid.current) {
+        autoPaid.current = true;
+        await pay(null);
+      }
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, show]);
 
   // Once the real OCPP session is linked, the regular Live Session screen takes over.
@@ -86,8 +95,8 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
     }
   };
 
-  const pay = async () => {
-    const current = attempt || await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
+  const pay = async (existing: PrepaidAttempt | null = attempt) => {
+    const current = existing || await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
     show(current);
     if (!current?.checkoutUrl || !current.orderId) return;
     const expected = `https://epay.dfccil.com/Payment/Pay/${encodeURIComponent(current.orderId)}`;
@@ -119,7 +128,7 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
       <AppButton title="Done" onPress={() => navigation.goBack()} />
     </> : null}
     {!attempt || attempt.checkoutUrl ?
-      <AppButton title="Pay with DFCCIL" disabled={busy || !statusReady} onPress={() => { void run(pay); }} /> : null}
+      <AppButton title="Pay with DFCCIL" disabled={busy || !statusReady} onPress={() => { void run(() => pay()); }} /> : null}
     {attempt?.paymentState === "paid" && attempt.startState === "waiting" ?
       <AppButton title="Start charging" disabled={busy}
         onPress={() => { void run(async () => show(await prepaid("start", { attemptId: attempt.attemptId }))); }} /> : null}
