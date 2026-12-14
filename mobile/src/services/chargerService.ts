@@ -14,6 +14,15 @@ export interface ChargersQuery {
   availableOnly?: boolean;
 }
 
+export function isChargerFetchCancelled(error: unknown): boolean {
+  const message = error instanceof Error
+    ? error.message
+    : error && typeof error === "object" && "message" in error
+      ? String(error.message)
+      : String(error ?? "");
+  return /fetch request has been canceled|request was aborted|aborterror|operation was aborted/i.test(message);
+}
+
 const CHARGER_SELECT =
   "id, charge_point_id, name, display_name, manufacturer, model, charger_type, max_power_kw, status, location, latitude, longitude, is_simulated, tariff_id, allow_admin_bypass, last_heartbeat_at, created_at, updated_at, EV_ChargerConnectors(*)";
 
@@ -176,7 +185,11 @@ export async function fetchChargers(search = ""): Promise<Charger[]> {
   }
 
   if (error) {
-    console.error("[chargers] query error:", error.message, error);
+    if (isChargerFetchCancelled(error)) {
+      console.warn("[chargers] refresh was cancelled; keeping the current list");
+    } else {
+      console.error("[chargers] query error:", error.message, error);
+    }
     throw new Error(error.message || "Unable to load chargers");
   }
 
