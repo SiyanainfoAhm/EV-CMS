@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -51,23 +51,35 @@ export default function ChargerListScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const loadInFlight = useRef<Promise<void> | null>(null);
+  const hasLoaded = useRef(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(() => {
+    if (loadInFlight.current) return loadInFlight.current;
+    if (!hasLoaded.current) setLoading(true);
     setError("");
-    try {
-      const data = await chargerService.fetchChargers("");
-      const visible = data.filter(isVisibleFleetCharger);
-      setAllChargers(visible);
-      logChargerFilter(data, visible);
-      console.log("[charger-inventory]", summarizeVisibleChargers(visible));
-      if (visible.length === 0) setError(t("charger.noneAvailable"));
-    } catch (e) {
-      setAllChargers([]);
-      setError(e instanceof Error ? e.message : t("charger.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
+    const request = (async () => {
+      try {
+        const data = await chargerService.fetchChargers("");
+        const visible = data.filter(isVisibleFleetCharger);
+        hasLoaded.current = true;
+        setAllChargers(visible);
+        logChargerFilter(data, visible);
+        console.log("[charger-inventory]", summarizeVisibleChargers(visible));
+        if (visible.length === 0) setError(t("charger.noneAvailable"));
+      } catch (e) {
+        if (!chargerService.isChargerFetchCancelled(e)) {
+          setError(e instanceof Error ? e.message : t("charger.loadFailed"));
+        }
+      } finally {
+        setLoading(false);
+      }
+    })();
+    loadInFlight.current = request;
+    void request.finally(() => {
+      if (loadInFlight.current === request) loadInFlight.current = null;
+    });
+    return request;
   }, [t]);
 
   useEffect(() => {
@@ -78,8 +90,11 @@ export default function ChargerListScreen({ navigation }: Props) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load();
-    setRefreshing(false);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const toggleExtra = (f: ExtraFilter) => {
