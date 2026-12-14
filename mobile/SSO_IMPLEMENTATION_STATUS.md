@@ -2,7 +2,7 @@
 
 # SSO implementation status
 
-Updated: 31 October 2026. This distinguishes implemented source from live deployment and provider validation. The last real DFCCIL authorization attempt failed on the provider before its login form; no successful end-to-end UAT login is claimed.
+Updated: 14 December 2026. This distinguishes implemented source from live deployment and provider validation. DFCCIL identity verification is implemented; deployment and account-specific end-to-end validation remain separate.
 
 ## Implemented without external provider changes
 
@@ -14,7 +14,7 @@ Updated: 31 October 2026. This distinguishes implemented source from live deploy
 - Server-controlled payment ownership and bill synchronization. Client claims of successful payment, amounts due or tariff snapshots cannot be written through the gateway. Legacy mock-payment and simulator mutations are intentionally unavailable in SSO mode.
 - Authenticated charging proxy: user identity and MOBILE tag come from the verified session; admin bypass and arbitrary payment claims are not forwarded. Stop requires ownership of the matching active charger transaction. Server-side amount/time limit calculations use stored tariffs.
 - Own-folder storage operations, short-lived signed URLs, upload size limits, and authenticated polling instead of anon realtime subscriptions.
-- Administrator user-access screen under Profile, plus backend-only role/status/mapping changes and session revocation. Unknown subjects require administrator approval. Existing user IDs/history are preserved. No user rows were modified to test this.
+- Administrator user-access screen under Profile, plus backend-only role/status/mapping changes and session revocation. Unknown subjects are automatically provisioned only after successful ID-token verification, with an active `User` role and generated placeholder profile. Existing user IDs/history and assigned roles are preserved; no administrator role is assigned automatically.
 - Optional provider logout code, activated only by its approved post-logout callback configuration.
 - Deployment assets: API-only Vercel config; server-only environment template; shared-database lockdown SQL; OCPP authentication middleware; payment edge functions that reject direct anon calls.
 
@@ -26,7 +26,7 @@ Run from the repository root:
 npm run check:sso
 ```
 
-This runs 50 backend security tests and the mobile TypeScript check; both passed. The updated Android JavaScript bundle loaded in the emulator, and an HTTP smoke test confirmed the restarted data API rejects unauthenticated requests. Tests use isolated fixtures for session/authorization behavior, not fabricated live DFCCIL logins. Live Supabase checks were read-only and confirmed the existing user mappings/session schema. Both protected payment edge functions also pass `deno check`; live execution still requires deployment and payment gateway configuration.
+The previous SSO implementation passed 50 backend security tests and the mobile TypeScript check, and its Android bundle loaded in the emulator. Those results predate the automatic-provisioning change above and do not verify it. Run the command after that change before deployment. Live Supabase checks were read-only and confirmed the existing user mappings/session schema. Both protected payment edge functions also pass `deno check`; live execution still requires deployment and payment gateway configuration.
 
 ## Remaining external dependencies
 

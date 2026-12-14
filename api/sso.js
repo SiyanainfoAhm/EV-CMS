@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { authenticate, bearer, database, issueSession, mappedUser, revokeSession } from "../server/sso/sessions.js";
+import { authenticate, bearer, database, issueSession, mappedOrProvisionedUser, revokeSession } from "../server/sso/sessions.js";
 export { verifyApplicationSession } from "../server/sso/sessions.js";
 
 const ISSUER = "https://app2.dfccil.com";
@@ -83,8 +83,8 @@ export default async function handler(req, res) {
       // No refresh token is requested or retained. Application lifetime cannot exceed the ID token.
       const expiry = Math.min(identity.exp, Math.floor(Date.now() / 1000) + 3600);
       if (expiry <= Math.floor(Date.now() / 1000)) throw new Error("Expired identity");
-      const user = await mappedUser(virtualId);
-      if (!user) return res.status(403).json({ error: "Your DFCCIL account is not provisioned or active in EV-CMS. Contact your administrator." });
+      const user = await mappedOrProvisionedUser(virtualId);
+      if (!user) return res.status(403).json({ error: "Your EV-CMS account is inactive or restricted. Contact your administrator." });
       const session = await issueSession(user, virtualId, expiry);
       if (process.env.SSO_POST_LOGOUT_REDIRECT_URI) {
         const logout = new URL(`${ISSUER}/connect/endsession`);
