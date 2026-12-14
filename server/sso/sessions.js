@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { SignJWT, jwtVerify } from 'jose';
 
@@ -25,7 +25,7 @@ export async function verifyApplicationSession(token, key = sessionKey()) {
 }
 export async function mappedUser(virtualId, db = database()) {
   const { data, error } = await db.from('EV_Users')
-    .select('id,full_name,email,role,status,department,phone,avatar_url').eq('sso_sub', virtualId).maybeSingle();
+    .select('id,full_name,email,role,status,department,phone,avatar_url').ilike('sso_sub', String(virtualId || '').trim()).maybeSingle();
   if (error) throw new Error('User lookup failed');
   if (!data || data.status !== 'active' || !['SuperAdmin', 'SiteAdmin', 'User'].includes(data.role)) return null;
   if (data.avatar_url) {
@@ -40,6 +40,48 @@ export async function mappedUser(virtualId, db = database()) {
   }
   return { id: data.id, name: data.full_name, email: data.email, role: data.role,
     department: data.department, phone: data.phone, avatarUrl: data.avatar_url };
+}
+export async function mappedOrProvisionedUser(virtualId, db = database()) {
+  const subject = String(virtualId || '').trim().toLowerCase();
+  if (!subject) return null;
+
+  const { data: existing, error: lookupError } = await db.from('EV_Users')
+    .select('id').ilike('sso_sub', subject).maybeSingle();
+  if (lookupError) throw new Error('User lookup failed');
+  if (existing) return mappedUser(subject, db);
+
+  const id = randomUUID();
+  const { error: insertError } = await db.from('EV_Users').insert({
+    id,
+    email: `sso_${subject.replace(/-/g, '')}@dfccil.local`,
+    password_hash: randomBytes(48).toString('hex'),
+    salt: randomBytes(32).toString('hex'),
+    full_name: 'DFCCIL SSO User',
+    role: 'User',
+    status: 'active',
+    sso_sub: subject,
+  }).select('id').single();
+
+  if (insertError) {
+    // Another successful login may have created this subject after our lookup.
+    if (insertError.code === '23505') {
+      const { data: concurrent, error: concurrentLookupError } = await db.from('EV_Users')
+        .select('id').ilike('sso_sub', subject).maybeSingle();
+      if (concurrentLookupError) throw new Error('User lookup failed');
+      if (concurrent) return mappedUser(subject, db);
+    }
+    throw new Error('Could not provision the verified DFCCIL user');
+  }
+
+  const { error: auditError } = await db.from('EV_AuditLogs').insert({
+    user_id: id,
+    action: 'sso_user_provisioned',
+    entity_type: 'auth',
+    entity_id: id,
+    details: 'New verified DFCCIL SSO identity provisioned as regular user',
+  });
+  if (auditError) console.error('[sso] user auto-provision audit failed', { code: auditError.code });
+  return mappedUser(subject, db);
 }
 export async function issueSession(user, virtualId, expiry, db = database()) {
   const id = randomUUID();

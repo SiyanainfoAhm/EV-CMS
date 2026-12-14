@@ -10,15 +10,15 @@ Implemented components:
 
 - Mobile system-browser Authorization Code + PKCE S256, state checking through Expo AuthSession, and per-login nonce.
 - Proposed native callback: `in.dfccil.evcms://sso/callback`. This is a requested registration value, not a confirmed DFCCIL registration.
-- `api/sso.js`: backend code exchange, RS256 ID-token verification through provider JWKS, issuer/audience/time/nonce checks, explicit active-user mapping, and signed application sessions.
-- `mobile/SSO_IDENTITY_MAPPING.sql`: non-destructive schema reference for the existing `EV_Users.sso_sub` mapping; no automatic user or admin creation.
+- `api/sso.js`: backend code exchange, RS256 ID-token verification through provider JWKS, issuer/audience/time/nonce checks, automatic least-privilege provisioning for verified new identities, and signed application sessions.
+- `mobile/SSO_IDENTITY_MAPPING.sql`: non-destructive schema reference for the existing `EV_Users.sso_sub` mapping. A verified new identity is auto-created as an active `User`; it is never auto-created as an administrator.
 - Native secure storage for SSO sessions; stored session revocation and current-role lookup on every protected backend request.
 - A conditional Sign in with DFCCIL button; existing password login remains available.
 
 To configure UAT:
 
 1. Ask DFCCIL to register the proposed callback and confirm token endpoint authentication. Configure `SSO_TOKEN_AUTH_METHOD` explicitly; use `none` only if confirmed. A confidential client secret stays on the backend.
-2. Check existing `EV_Users.sso_sub` mappings before changing the database. All three supplied UAT users were confirmed active with their expected roles in the connected database. No migration is needed for this UAT instance. For a new database, review `mobile/SSO_IDENTITY_MAPPING.sql` and explicitly map existing users; roles remain in `EV_Users`.
+2. Existing `EV_Users.sso_sub` mappings and roles are preserved. All three supplied UAT users were confirmed active with their expected roles in the connected database. No migration is needed for this UAT instance. On a successful verified DFCCIL login, an unknown subject is automatically added as an active `User`; an administrator can later update the display name, email, or role.
 3. Deploy both Vercel-compatible `api/sso.js` and `api/mobile.js` endpoints with the server variables listed in `api/sso.env.example`. Do not put service-role keys or session-signing secrets in mobile environment variables.
 4. Set `EXPO_PUBLIC_SSO_BACKEND_URL=https://<your-host>/api/sso`, `EXPO_PUBLIC_SSO_REDIRECT_URI=in.dfccil.evcms://sso/callback`, and `EXPO_PUBLIC_SSO_ENABLED=true` in `mobile/.env`.
 5. Regenerate the native project with `npx expo prebuild --platform android` from `mobile` and rebuild with `npm run android`. For iOS use the corresponding prebuild/build commands. Native callback and secure-storage changes require a new binary.
@@ -141,7 +141,7 @@ Roles are managed and enforced by EV-CMS, not supplied by SSO. Provision the two
 
 If DFCCIL requires a confidential client secret, perform the relevant token exchange on an EV-CMS backend. Never embed a client secret in the mobile application. The exact design depends on confirmation of the registered client type.
 
-Existing accounts require explicit administrator mapping because the SSO response contains no email or employee code. The implemented enrollment policy is administrator approval; unknown Virtual IDs are denied until provisioned.
+The approved enrollment policy is automatic provisioning only after the backend validates the ID-token signature, issuer, audience, time claims, and login nonce. DFCCIL currently provides only the Virtual ID (`sub`) for this client, so a new row receives the placeholder name `DFCCIL SSO User` and a generated `sso_<subject>@dfccil.local` email. It receives the least-privileged `User` role and `active` status. Its password fields contain random values and do not create usable password access. Existing linked users retain their current roles/status; inactive or restricted records remain blocked. Provisioning is audited, and duplicate simultaneous first logins resolve to the same subject record.
 
 ## Information still required
 
@@ -149,7 +149,7 @@ Existing accounts require explicit administrator mapping because the SSO respons
 - Confirmation that this Client ID is a public native client supporting PKCE `S256` with no client secret, or details of the required backend exchange.
 - Approved post-logout redirect URLs and logout parameters/behavior.
 - Token lifetimes, refresh-token permission, rotation/revocation policy, and session renewal expectations.
-- Administrator-supplied name/email and verified Virtual IDs for any new accounts; the approval workflow is implemented.
+- Optional administrator updates to the placeholder name/email after first SSO login; the authenticated identity itself is established by the verified Virtual ID (`sub`).
 - EV-CMS deployment cutover of legacy Supabase privileges after all clients use the authenticated backend.
 - Any UAT network restrictions and the separate production issuer/client configuration.
 
