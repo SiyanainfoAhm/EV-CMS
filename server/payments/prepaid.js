@@ -269,8 +269,18 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
         status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
       });
       row = await load(row.id);
-      if (row.payment_state === "pending")
-        throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+      if (row.payment_state === "pending") {
+        const verdict = abandonVerdict(row, result.status);
+        if (!verdict.ok) throw new PaymentError(verdict.message, 409);
+        const { data: expired, error: expireError } = await db.from(ledger).update({ payment_state: verdict.state })
+          .eq("id", row.id).eq("user_id", auth.user.id).eq("payment_state", "pending").select("id");
+        if (expireError) throw rpcError(expireError);
+        if (expired?.length) return { attempt: null };
+        // A concurrent payment status update won the race; re-read it before allowing another order.
+        row = await load(row.id);
+        if (row.payment_state === "pending")
+          throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+      }
       if (["failed", "cancelled"].includes(row.payment_state)) return { attempt: null };
     } else if (differentSelection && row?.payment_state === "pending") {
       throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);

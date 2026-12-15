@@ -102,7 +102,14 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
             if (!again) {
               // "Later" closes checkout, but does not cancel it. Reconcile immediately;
               // the server only releases the order if DFCCIL confirms a terminal state.
-              try { await prepaid("abandon", { attemptId: current.attemptId }); } catch { /* keep unresolved orders guarded */ }
+              try {
+                await prepaid("abandon", { attemptId: current.attemptId });
+              } catch (e) {
+                return leave(
+                  "Payment is still pending",
+                  e instanceof Error ? e.message : "DFCCIL has not confirmed cancellation yet."
+                );
+              }
               return leave();
             }
             if (!current.checkoutUrl) current = await prepaid("status", { attemptId: current.attemptId });
