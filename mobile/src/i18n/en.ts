@@ -106,7 +106,8 @@ export default {
     lastHeartbeat: "Last heartbeat: {{time}}",
     startFailed: "Could not start charging",
     userInactive: "Your account is not active. Contact your administrator.",
-    availableCount: "{{count}} available",
+    availableCount: "{{count}} Available",
+    preparingCount: "{{count}} Preparing",
     headers: {
       chargePointId: "Charge Point ID",
       name: "Name",
