@@ -89,6 +89,11 @@ const reservationErrors = {
 
 function rpcError(error) {
   const message = reservationErrors[error.message];
+  // Keep database diagnostics in server logs; the mobile client only receives a safe generic error.
+  console.error("[prepaid] database operation failed", {
+    code: typeof error.code === "string" ? error.code : undefined,
+    message: typeof error.message === "string" ? error.message.slice(0, 240) : "unknown database error",
+  });
   return new PaymentError(message || "The prepaid request could not be completed. Check its status before retrying.", message || error.code === "23505" ? 409 : 503);
 }
 
@@ -169,11 +174,7 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
   // Reconcile verified prepaid orders into the standard payment history table.
   const syncVerifiedPayment = async (row) => {
     if (row?.payment_state !== "paid") return row;
-    const paymentId = await saveVerifiedPayment(row, row.session_id ?? null);
-    if (row.payment_id !== paymentId) {
-      await update(row.id, { payment_id: paymentId });
-      return load(row.id);
-    }
+    await saveVerifiedPayment(row, row.session_id ?? null);
     return row;
   };
   // Links the OCPP session the gateway created after RemoteStart, and writes the paid limits onto it.
@@ -189,8 +190,8 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     if (limitError) throw rpcError(limitError);
     // EV_Payments is the source used by mobile payment history. Create exactly one row
     // for this verified DFCCIL order, linked to the session discovered after RemoteStart.
-    const paymentId = await saveVerifiedPayment(row, session.id);
-    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString(), payment_id: paymentId });
+    await saveVerifiedPayment(row, session.id);
+    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString() });
     return load(row.id);
   };
   // Shows the order, adopting a just-started session and resolving the order once its session has ended.
