@@ -255,13 +255,31 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
     let row = await load(input.attemptId);
     // A status lookup without an attempt id is used when entering the payment screen.
-    // Never resume a pending or paid order for a different charger/gun or plan.
-    if (!input.attemptId && row?.payment_state === "pending" && (
+    // If the user chose a different gun, ask DFCCIL for the old order's current state
+    // before deciding whether that pending order should block the new selection.
+    const differentSelection = !input.attemptId && row && (
       row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId) ||
       (input.planId != null && row.plan_id !== input.planId) || row.plan_mode !== input.planMode ||
       Number(row.plan_value) !== Number(input.planValue) || Number(row.amount) !== Number(input.amount)
-    )) throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
-    const verified = row ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil) : null;
+    );
+    if (differentSelection && row.payment_state === "pending" && row.order_id) {
+      const result = await fetchGatewayStatus(asAttempt(row), config, dfccil);
+      await store.finalizeStatus(row, {
+        orderId: result.orderId, appId: result.appId, amount: result.amount,
+        status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
+      });
+      row = await load(row.id);
+      if (row.payment_state === "pending")
+        throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+      if (["failed", "cancelled"].includes(row.payment_state)) return { attempt: null };
+    } else if (differentSelection && row?.payment_state === "pending") {
+      throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+    }
+    const verified = row
+      ? row.payment_state === "pending"
+        ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)
+        : asAttempt(row)
+      : null;
     row = verified ? await syncVerifiedPayment(verified) : null;
     const attempt = row ? await show(row) : null;
     // Looking up the open order (no id): one whose session just ended is now resolved, so it no longer blocks a new order.

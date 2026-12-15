@@ -99,7 +99,12 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
             const again = current.checkoutUrl
               ? await ask("Payment not completed", "The DFCCIL payment was not completed.", "Pay now")
               : await ask("Payment not confirmed yet", "DFCCIL hasn't confirmed this payment yet. Please don't pay again.", "Check again");
-            if (!again) return leave();
+            if (!again) {
+              // "Later" closes checkout, but does not cancel it. Reconcile immediately;
+              // the server only releases the order if DFCCIL confirms a terminal state.
+              try { await prepaid("abandon", { attemptId: current.attemptId }); } catch { /* keep unresolved orders guarded */ }
+              return leave();
+            }
             if (!current.checkoutUrl) current = await prepaid("status", { attemptId: current.attemptId });
           }
           continue;
