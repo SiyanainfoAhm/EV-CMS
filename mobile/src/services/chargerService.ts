@@ -65,6 +65,19 @@ function mapCharger(row: Record<string, unknown>): Charger {
   };
 }
 
+async function withFreshConnectorStatuses(charger: Charger): Promise<Charger> {
+  const { data, error } = await requireSupabase()
+    .from("EV_ChargerConnectors")
+    .select("id, connector_id, connector_type, max_power_kw, status")
+    .eq("charger_id", charger.id);
+  if (error) throw error;
+  if (!data) return charger;
+  return {
+    ...charger,
+    connectors: (data as Record<string, unknown>[]).map(mapConnector),
+  };
+}
+
 /** Mobile start-charging gate — only online/available chargers. */
 export function canStartCharging(charger: Pick<Charger, "status"> | null | undefined): boolean {
   const status = String(charger?.status || "")
@@ -193,7 +206,9 @@ export async function fetchChargers(search = ""): Promise<Charger[]> {
     throw new Error(error.message || "Unable to load chargers");
   }
 
-  const list = (data ?? []).map((row) => mapCharger(row as Record<string, unknown>));
+  const list = await Promise.all(
+    (data ?? []).map((row) => withFreshConnectorStatuses(mapCharger(row as Record<string, unknown>)))
+  );
   // Hide simulated unless Simulation Mode; never show decommissioned in mobile fleet.
   let filtered = list.filter((c) => String(c.status || "").toLowerCase() !== "decommissioned");
   filtered = isSimulationEnabled() ? filtered : filtered.filter((c) => !c.isSimulated);
@@ -326,7 +341,9 @@ export async function getChargerById(id: string): Promise<Charger | undefined> {
   }
 
   if (error) throw error;
-  return data ? mapCharger(data as Record<string, unknown>) : undefined;
+  if (!data) return undefined;
+
+  return withFreshConnectorStatuses(mapCharger(data as Record<string, unknown>));
 }
 
 export async function getChargerByChargePointId(chargePointId: string): Promise<Charger | undefined> {
@@ -347,7 +364,7 @@ export async function getChargerByChargePointId(chargePointId: string): Promise<
   }
 
   if (error) throw error;
-  return data ? mapCharger(data as Record<string, unknown>) : undefined;
+  return data ? withFreshConnectorStatuses(mapCharger(data as Record<string, unknown>)) : undefined;
 }
 
 /**
