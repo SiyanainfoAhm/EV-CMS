@@ -74,15 +74,17 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
 
     const flow = async (): Promise<void> => {
       // Resume an open order (never pay twice); otherwise create the order for the chosen plan.
-      let current = await prepaid("status")
+      let current = await prepaid("status", { chargerId, connectorId, planId, amount, ...plan })
         ?? await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
 
       while (!finished.current) {
         if (!current) return leave();
-        if (current.startState === "charging") return goLive();
-        if (current.startState === "completed") return leave();
         if (current.paymentState === "failed" || current.paymentState === "cancelled")
           return leave(`Payment ${current.paymentState}`, "Charging was not started. Choose a plan to try again.");
+        // A session can only exist after a verified payment. Still, trust the payment state
+        // first so stale/mismatched attempt data cannot send a cancelled order to Live Session.
+        if (current.paymentState === "paid" && current.startState === "charging") return goLive();
+        if (current.paymentState === "paid" && current.startState === "completed") return leave();
 
         if (current.paymentState === "pending") {
           if (current.checkoutUrl && current.orderId) {

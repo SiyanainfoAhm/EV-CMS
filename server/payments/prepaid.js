@@ -136,6 +136,46 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     if (error) throw rpcError(error);
     return data;
   };
+  const saveVerifiedPayment = async (row, sessionId = null) => {
+    const total = Number(row.amount);
+    const gstPercent = Number(row.gst_percent);
+    const base = Math.round((total / (1 + gstPercent / 100)) * 100) / 100;
+    const values = {
+      session_id: sessionId,
+      user_id: auth.user.id,
+      amount: base,
+      gst_amount: Math.round((total - base) * 100) / 100,
+      total_amount: total,
+      status: "success",
+      gateway: "dfccil",
+      gateway_txn_id: row.order_id,
+      reconciliation_status: "matched",
+      payment_kind: "prepaid",
+      updated_at: new Date().toISOString(),
+    };
+    const { data: existing, error: lookupError } = await db.from("EV_Payments")
+      .select("id").eq("user_id", auth.user.id).eq("gateway", "dfccil")
+      .eq("gateway_txn_id", row.order_id).maybeSingle();
+    if (lookupError) throw rpcError(lookupError);
+    if (existing?.id) {
+      const { error } = await db.from("EV_Payments").update(values).eq("id", existing.id).eq("user_id", auth.user.id);
+      if (error) throw rpcError(error);
+      return existing.id;
+    }
+    const { data, error } = await db.from("EV_Payments").insert(values).select("id").single();
+    if (error) throw rpcError(error);
+    return data.id;
+  };
+  // Reconcile verified prepaid orders into the standard payment history table.
+  const syncVerifiedPayment = async (row) => {
+    if (row?.payment_state !== "paid") return row;
+    const paymentId = await saveVerifiedPayment(row, row.session_id ?? null);
+    if (row.payment_id !== paymentId) {
+      await update(row.id, { payment_id: paymentId });
+      return load(row.id);
+    }
+    return row;
+  };
   // Links the OCPP session the gateway created after RemoteStart, and writes the paid limits onto it.
   const adopt = async (row) => {
     const since = new Date(Date.parse(row.start_requested_at) - 10000).toISOString();
@@ -147,7 +187,10 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     const { error: limitError } = await db.from("EV_ChargingSessions").update(sessionLimits(row))
       .eq("id", session.id).eq("user_id", auth.user.id).eq("status", "active");
     if (limitError) throw rpcError(limitError);
-    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString() });
+    // EV_Payments is the source used by mobile payment history. Create exactly one row
+    // for this verified DFCCIL order, linked to the session discovered after RemoteStart.
+    const paymentId = await saveVerifiedPayment(row, session.id);
+    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString(), payment_id: paymentId });
     return load(row.id);
   };
   // Shows the order, adopting a just-started session and resolving the order once its session has ended.
@@ -209,8 +252,20 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
 
   if (action === "status") {
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
-    const row = await load(input.attemptId);
-    const attempt = row ? await show(await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)) : null;
+    let row = await load(input.attemptId);
+    // A status lookup without an attempt id is used when entering the payment screen.
+    // Never resume a pending or paid order for a different charger/gun or plan.
+    if (!input.attemptId && row?.payment_state === "pending" && (
+      row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId) ||
+      (input.planId != null && row.plan_id !== input.planId) || row.plan_mode !== input.planMode ||
+      Number(row.plan_value) !== Number(input.planValue) || Number(row.amount) !== Number(input.amount)
+    )) throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+    if (!input.attemptId && row?.payment_state === "paid" && (
+      row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId)
+    )) throw new PaymentError("Your previous payment is still linked to another charging session. Open that session before choosing a different gun.", 409);
+    const verified = row ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil) : null;
+    row = verified ? await syncVerifiedPayment(verified) : null;
+    const attempt = row ? await show(row) : null;
     // Looking up the open order (no id): one whose session just ended is now resolved, so it no longer blocks a new order.
     if (!input.attemptId && attempt?.startState === "completed") return { attempt: null };
     return { attempt };
