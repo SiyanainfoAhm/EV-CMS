@@ -261,14 +261,16 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       (input.planId != null && row.plan_id !== input.planId) || row.plan_mode !== input.planMode ||
       Number(row.plan_value) !== Number(input.planValue) || Number(row.amount) !== Number(input.amount)
     )) throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
-    if (!input.attemptId && row?.payment_state === "paid" && (
-      row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId)
-    )) throw new PaymentError("Your previous payment is still linked to another charging session. Open that session before choosing a different gun.", 409);
     const verified = row ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil) : null;
     row = verified ? await syncVerifiedPayment(verified) : null;
     const attempt = row ? await show(row) : null;
     // Looking up the open order (no id): one whose session just ended is now resolved, so it no longer blocks a new order.
     if (!input.attemptId && attempt?.startState === "completed") return { attempt: null };
+    // show() first reconciles a finished session by stamping mock_stopped_at. Keep the
+    // cross-gun guard only while the previous paid attempt remains unresolved.
+    if (!input.attemptId && attempt?.paymentState === "paid" && attempt.startState !== "completed" && (
+      row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId)
+    )) throw new PaymentError("Your previous payment is still reserved for another gun. Check its status before choosing a different gun.", 409);
     return { attempt };
   }
 
