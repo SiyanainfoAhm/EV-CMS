@@ -150,16 +150,18 @@ export default function NearestChargerMapScreen({ navigation }: Props) {
 
   const markers = mapPoints.map((p) => {
     const name = getChargerDisplayName(p.charger);
-    const available = p.charger.connectors.filter((c) => {
-      const s = String(c.status || "").toLowerCase();
-      return s === "available" || s === "preparing";
-    }).length;
+    const available = p.charger.connectors.filter((c) =>
+      String(c.status || "").toLowerCase() === "available"
+    ).length;
+    const preparing = p.charger.connectors.filter((c) =>
+      String(c.status || "").toLowerCase() === "preparing"
+    ).length;
     return {
       id: p.charger.id,
       latitude: p.latitude,
       longitude: p.longitude,
       title: name,
-      description: `${chargerKindLabel(p.charger)} · ${String(p.charger.status || "unknown")} · ${available} available`,
+      description: `${chargerKindLabel(p.charger)} · ${String(p.charger.status || "unknown")} · ${t("charger.availableCount", { count: available })}${preparing > 0 ? ` · ${t("charger.preparingCount", { count: preparing })}` : ""}`,
       onPress: () => navigation.navigate("ChargerDetail", { id: p.charger.id }),
     };
   });

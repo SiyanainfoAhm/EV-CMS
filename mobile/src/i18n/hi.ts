@@ -106,6 +106,7 @@ export default {
     startFailed: "चार्जिंग शुरू नहीं हो सकी",
     userInactive: "आपका खाता सक्रिय नहीं है। कृपया व्यवस्थापक से संपर्क करें।",
     availableCount: "{{count}} उपलब्ध",
+    preparingCount: "{{count}} तैयारी में",
     headers: {
       chargePointId: "चार्ज पॉइंट ID",
       name: "नाम",

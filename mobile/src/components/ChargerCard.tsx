@@ -26,8 +26,11 @@ export default function ChargerCard({ charger, onPress }: Props) {
   const plug = plugTypeForCharger(charger);
   const availableCount = charger.connectors.filter((c) => {
     const s = String(c.status || "").toLowerCase();
-    return s === "available" || s === "preparing";
+    return s === "available";
   }).length;
+  const preparingCount = charger.connectors.filter((c) =>
+    String(c.status || "").toLowerCase() === "preparing"
+  ).length;
 
   return (
     <Pressable onPress={onPress}>
@@ -40,7 +43,8 @@ export default function ChargerCard({ charger, onPress }: Props) {
             <Text style={styles.name}>{displayName}</Text>
             <Text style={styles.meta}>{formatPowerLine(charger)}</Text>
             <Text style={styles.meta}>
-              {plug} · {availableCount}/{charger.connectors.length || 0} available
+              {plug} · {t("charger.availableCount", { count: availableCount })}
+              {preparingCount > 0 ? ` · ${t("charger.preparingCount", { count: preparingCount })}` : ""}
             </Text>
             <Text style={styles.meta}>{formatLastUsed(charger.lastHeartbeat)}</Text>
             {!chargeable ? (
