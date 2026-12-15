@@ -89,6 +89,11 @@ const reservationErrors = {
 
 function rpcError(error) {
   const message = reservationErrors[error.message];
+  // Keep database diagnostics in server logs; the mobile client only receives a safe generic error.
+  console.error("[prepaid] database operation failed", {
+    code: typeof error.code === "string" ? error.code : undefined,
+    message: typeof error.message === "string" ? error.message.slice(0, 240) : "unknown database error",
+  });
   return new PaymentError(message || "The prepaid request could not be completed. Check its status before retrying.", message || error.code === "23505" ? 409 : 503);
 }
 
