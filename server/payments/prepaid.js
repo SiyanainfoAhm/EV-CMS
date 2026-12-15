@@ -41,11 +41,7 @@ const usableStatus = (s) => ["online", "available"].includes(String(s || "").toL
 
 export const ABANDON_AFTER_MS = 30 * 60000;
 
-/**
- * Whether an unpaid order may be closed so a new one can be created. Only allowed when a fresh
- * DFCCIL status check shows the gateway closed it, or the checkout was never started and is old
- * enough that the gateway session has lapsed. Anything that may still be charged is kept open.
- */
+/** Cancel a pending app order only after a fresh gateway check confirms no payment is in progress. */
 export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
   const status = gatewayStatus;
   if (["TIMEOUT", "AMOUNT_MISMATCH"].includes(status)) return { ok: true, state: "failed" };
@@ -53,6 +49,9 @@ export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
     return { ok: false, message: "DFCCIL shows a payment in progress on this order. Wait for it to finish, then refresh." };
   if (row.order_id && !status)
     return { ok: false, message: "DFCCIL status could not be confirmed just now. Refresh status and try again." };
+  // INITIATED means the order exists but DFCCIL has not begun processing a payment.
+  // The user explicitly chose Cancel, so release this unpaid order immediately.
+  if (status === "INITIATED") return { ok: true, state: "cancelled" };
   const age = now - Date.parse(row.created_at);
   if (age < ABANDON_AFTER_MS) {
     const minutes = Math.ceil((ABANDON_AFTER_MS - age) / 60000);
