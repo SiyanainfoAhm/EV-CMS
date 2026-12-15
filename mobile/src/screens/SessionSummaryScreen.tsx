@@ -195,7 +195,7 @@ export default function SessionSummaryScreen({ navigation, route }: Props) {
         </View>
         <View style={styles.paymentRow}>
           <Text style={styles.label}>{t("session.energyConsumed")}</Text>
-          <Text style={styles.paymentValue}>{Number(session.energyKwh).toFixed(3)} kWh</Text>
+          <Text style={styles.paymentValue}>{Number(session.energyKwh).toFixed(2)} kWh</Text>
         </View>
         {session.prepaidMode ? (
           <View style={styles.paymentRow}>

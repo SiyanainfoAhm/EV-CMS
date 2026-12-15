@@ -7,9 +7,11 @@ import {
   StyleSheet,
   Alert,
   Pressable,
+  Platform,
   RefreshControl,
 } from "react-native";
 import { useTranslation } from "react-i18next";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/AppNavigator";
 import Header from "../components/Header";
@@ -44,6 +46,7 @@ const DEFAULT_FALLBACK_RATE = 14.49;
  */
 export default function ChargerDetailScreen({ navigation, route }: Props) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const canCharge = user ? isMobileEndUser(user.role) : false;
   const chargerId = route.params.id;
@@ -191,6 +194,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   return (
     <View style={styles.root}>
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.emerald} />
@@ -280,11 +284,19 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
           <AppButton title={t("common.back")} onPress={() => navigation.goBack()} />
         )}
 
-        <View style={{ height: 88 }} />
+        <View style={{ height: 112 }} />
       </ScrollView>
 
       {charger ? (
-        <View style={styles.stickyBar}>
+        <View
+          style={[
+            styles.stickyBar,
+            {
+              bottom: Math.max(insets.bottom, Platform.OS === "android" ? 80 : 0),
+              paddingBottom: spacing.md,
+            },
+          ]}
+        >
           <AppButton
             title={selectedConnector ? t("charger.startCharging") : "Select a gun"}
             onPress={() => openSessionLimitPrompt("charging")}
@@ -307,6 +319,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+  scroll: { flex: 1 },
   content: { padding: spacing.md, paddingBottom: spacing.xl },
   error: { color: colors.danger, marginBottom: spacing.sm, lineHeight: 20 },
   muted: { color: colors.textMuted, textAlign: "center", marginTop: spacing.lg },
@@ -363,7 +376,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: 0,
     padding: spacing.md,
     backgroundColor: colors.card,
     borderTopWidth: 1,

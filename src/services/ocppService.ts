@@ -49,6 +49,9 @@ export interface RemoteStopParams {
   chargePointId: string;
   transactionId: number;
   bypassRfid?: boolean;
+  source?: string;
+  reason?: string;
+  sessionId?: string;
 }
 
 export async function remoteStartTransaction(params: RemoteStartParams): Promise<{ accepted: boolean }> {

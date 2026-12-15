@@ -212,7 +212,7 @@ export async function getPaymentHistory(userId?: string): Promise<Payment[]> {
     const attempt = attempts.find(item => item.paymentId === r.id);
     return {
       id: r.id as string,
-      sessionId: r.session_id as string,
+      sessionId: (r.session_id as string | null) ?? "",
       totalAmount: Number(r.total_amount ?? r.amount),
       status: attempt?.status ?? r.status as string,
       gatewayAttemptId: attempt?.attemptId,

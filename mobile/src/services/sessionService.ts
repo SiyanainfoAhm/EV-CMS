@@ -461,7 +461,11 @@ export async function startSession(
  * If the charger rejects (ghost/pre-OCPP CMS sessions), close the session in CMS
  * so the gun is freed and Live Session can end.
  */
-export async function stopSession(sessionId: string, userId?: string): Promise<void> {
+export async function stopSession(
+  sessionId: string,
+  userId?: string,
+  reason: "user-tap" | "prepaid-limit" | "session-cleanup" | "unspecified" = "unspecified"
+): Promise<void> {
   const uid = userId ?? requireUserId();
   const session = await getSessionById(sessionId, uid);
   if (!session) throw new Error("Session not found");
@@ -499,6 +503,9 @@ export async function stopSession(sessionId: string, userId?: string): Promise<v
     const result = await ocppService.remoteStopTransaction({
       chargePointId,
       transactionId: Number(transactionId),
+      sessionId,
+      userId: uid,
+      reason,
     });
     if (result.accepted) {
       const stopped = await pollSessionStopped(sessionId, uid);

@@ -92,6 +92,17 @@ export async function issueSession(user, virtualId, expiry, db = database()) {
   const { error } = await db.from('EV_UserSessions').insert({ id, user_id: user.id,
     token_hash: tokenHash(token), expires_at: expiresAt, user_agent: 'EV-CMS mobile SSO' });
   if (error) throw new Error('Session persistence failed');
+  const signedInAt = new Date().toISOString();
+  const { data: updatedUser, error: loginUpdateError } = await db.from('EV_Users')
+    .update({ last_login_at: signedInAt, updated_at: signedInAt })
+    .eq('id', user.id).eq('status', 'active').select('id').maybeSingle();
+  if (loginUpdateError || !updatedUser) {
+    console.error('[sso] last login timestamp update failed', {
+      code: typeof loginUpdateError?.code === 'string' ? loginUpdateError.code : undefined,
+      userId: user.id,
+      userStillActive: !loginUpdateError && !updatedUser,
+    });
+  }
   return { token, user, expiresAt };
 }
 export async function authenticate(token, db = database(), key = sessionKey()) {
