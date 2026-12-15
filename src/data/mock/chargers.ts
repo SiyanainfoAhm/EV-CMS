@@ -299,14 +299,14 @@ export const mockActiveSessions = [
 ];
 
 export const mockUsers = [
-  { id: "user-001", name: "Rajesh Kumar", email: "rajesh.kumar@dfccil.gov.in", role: "Operator", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-001", joinedDate: "2026-01-15", lastLogin: "2026-06-01 07:30" },
-  { id: "user-002", name: "Amit Sharma", email: "amit.sharma@dfccil.gov.in", role: "Operator", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-002", joinedDate: "2026-02-01", lastLogin: "2026-06-01 08:05" },
-  { id: "user-003", name: "Priya Singh", email: "priya.singh@dfccil.gov.in", role: "Operator", department: "Logistics", status: "active", rfidBound: "RFID-DFCCIL-003", joinedDate: "2026-01-20", lastLogin: "2026-06-01 07:45" },
-  { id: "user-004", name: "Sunil Verma", email: "sunil.verma@dfccil.gov.in", role: "Operator", department: "Logistics", status: "active", rfidBound: "RFID-DFCCIL-004", joinedDate: "2026-03-10", lastLogin: "2026-06-01 08:10" },
-  { id: "user-005", name: "Vikram Patel", email: "vikram.patel@dfccil.gov.in", role: "Operator", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-005", joinedDate: "2026-02-15", lastLogin: "2026-06-01 08:30" },
-  { id: "user-006", name: "Anita Desai", email: "anita.desai@dfccil.gov.in", role: "Admin", department: "IT", status: "active", rfidBound: null, joinedDate: "2025-12-01", lastLogin: "2026-06-01 08:00" },
-  { id: "user-007", name: "Manoj Tiwari", email: "manoj.tiwari@dfccil.gov.in", role: "Viewer", department: "Management", status: "active", rfidBound: null, joinedDate: "2026-04-05", lastLogin: "2026-05-31 16:20" },
-  { id: "user-008", name: "Kavita Reddy", email: "kavita.reddy@dfccil.gov.in", role: "Operator", department: "Operations", status: "inactive", rfidBound: null, joinedDate: "2026-03-20", lastLogin: "2026-05-16 14:00" },
+  { id: "user-001", name: "Rajesh Kumar", email: "rajesh.kumar@dfccil.gov.in", role: "User", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-001", joinedDate: "2026-01-15", lastLogin: "2026-06-01 07:30" },
+  { id: "user-002", name: "Amit Sharma", email: "amit.sharma@dfccil.gov.in", role: "User", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-002", joinedDate: "2026-02-01", lastLogin: "2026-06-01 08:05" },
+  { id: "user-003", name: "Priya Singh", email: "priya.singh@dfccil.gov.in", role: "User", department: "Logistics", status: "active", rfidBound: "RFID-DFCCIL-003", joinedDate: "2026-01-20", lastLogin: "2026-06-01 07:45" },
+  { id: "user-004", name: "Sunil Verma", email: "sunil.verma@dfccil.gov.in", role: "User", department: "Logistics", status: "active", rfidBound: "RFID-DFCCIL-004", joinedDate: "2026-03-10", lastLogin: "2026-06-01 08:10" },
+  { id: "user-005", name: "Vikram Patel", email: "vikram.patel@dfccil.gov.in", role: "User", department: "Operations", status: "active", rfidBound: "RFID-DFCCIL-005", joinedDate: "2026-02-15", lastLogin: "2026-06-01 08:30" },
+  { id: "user-006", name: "Anita Desai", email: "anita.desai@dfccil.gov.in", role: "SuperAdmin", department: "IT", status: "active", rfidBound: null, joinedDate: "2025-12-01", lastLogin: "2026-06-01 08:00" },
+  { id: "user-007", name: "Manoj Tiwari", email: "manoj.tiwari@dfccil.gov.in", role: "User", department: "Management", status: "active", rfidBound: null, joinedDate: "2026-04-05", lastLogin: "2026-05-31 16:20" },
+  { id: "user-008", name: "Kavita Reddy", email: "kavita.reddy@dfccil.gov.in", role: "User", department: "Operations", status: "inactive", rfidBound: null, joinedDate: "2026-03-20", lastLogin: "2026-05-16 14:00" },
 ];
 
 export const mockDashboardStats = {

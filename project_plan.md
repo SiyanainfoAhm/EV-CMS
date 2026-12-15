@@ -56,7 +56,7 @@ A private cloud-based EV Charger Management System for DFCCIL to manage 12 EV ch
 | org_id | uuid | FK → organizations.id |
 | email | text | Unique email |
 | name | text | Full name |
-| role | text | admin/operator/viewer |
+| role | text | SuperAdmin/User |
 | password_hash | text | Hashed password |
 | is_active | boolean | Active status |
 | created_at | timestamptz | Created timestamp |

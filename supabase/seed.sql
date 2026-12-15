@@ -135,7 +135,7 @@ INSERT INTO "EV_Payments" (id, session_id, user_id, amount, gst_amount, total_am
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO "EV_AuditLogs" (id, user_id, action, entity_type, entity_id, details, ip_address, created_at) VALUES
-  ('ab000001-0000-4000-8000-000000000001', 'a0000001-0000-4000-8000-000000000006', 'User Created', 'User', 'a0000001-0000-4000-8000-000000000008', 'Created user Kavita Reddy with role Operator', '10.45.2.18', '2026-03-20 10:30:00+00'),
+  ('ab000001-0000-4000-8000-000000000001', 'a0000001-0000-4000-8000-000000000006', 'User Created', 'User', 'a0000001-0000-4000-8000-000000000008', 'Created user Kavita Reddy with role User', '10.45.2.18', '2026-03-20 10:30:00+00'),
   ('ab000001-0000-4000-8000-000000000002', 'a0000001-0000-4000-8000-000000000006', 'RFID Bound', 'RFID', 'd0000001-0000-4000-8000-000000000007', 'Bound RFID-DFCCIL-007 to user Kavita Reddy', '10.45.2.18', '2026-03-20 10:32:00+00'),
   ('ab000001-0000-4000-8000-000000000003', 'a0000001-0000-4000-8000-000000000006', 'Tariff Created', 'Tariff', 'e0000001-0000-4000-8000-000000000003', 'Created DC Fast Peak Hours tariff at ₹18/kWh', '10.45.2.18', '2026-03-15 09:00:00+00'),
   ('ab000001-0000-4000-8000-000000000004', 'a0000001-0000-4000-8000-000000000001', 'Remote Start', 'Session', 'f0000001-0000-4000-8000-000000000002', 'Started charging on MP-DC-004 Gun 1', '10.45.2.22', '2026-05-29 15:00:00+00'),

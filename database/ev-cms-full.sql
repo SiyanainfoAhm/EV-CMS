@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS "EV_UserRoles" (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-COMMENT ON TABLE "EV_UserRoles" IS 'Admin web: role definitions (SuperAdmin, SiteAdmin, Operator, Viewer)';
+COMMENT ON TABLE "EV_UserRoles" IS 'Application roles: SuperAdmin and User';
 
 CREATE TABLE IF NOT EXISTS "EV_Users" (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -48,13 +48,13 @@ CREATE TABLE IF NOT EXISTS "EV_Users" (
   salt TEXT NOT NULL,
   full_name TEXT NOT NULL,
   phone TEXT,
-  role TEXT NOT NULL DEFAULT 'Operator',
+  role TEXT NOT NULL DEFAULT 'User',
   status TEXT NOT NULL DEFAULT 'active',
   department TEXT,
   last_login_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CONSTRAINT ev_users_role_check CHECK (role IN ('SuperAdmin', 'SiteAdmin', 'Operator', 'Viewer')),
+  CONSTRAINT ev_users_role_check CHECK (role IN ('SuperAdmin', 'User')),
   CONSTRAINT ev_users_status_check CHECK (status IN ('active', 'inactive', 'suspended'))
 );
 
@@ -541,9 +541,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   v_status := CASE
@@ -588,9 +586,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   v_status := CASE
@@ -647,21 +643,19 @@ GRANT EXECUTE ON FUNCTION delete_ev_user(UUID) TO anon, authenticated;
 -- =============================================================================
 
 -- RFP role alignment (run after schema.sql, before or with seed.sql)
--- RFP roles: SuperAdmin, SiteAdmin, User
--- DB stores User as Operator (legacy) or User when constraint allows.
+-- Application roles: SuperAdmin and User.
 
 ALTER TABLE "EV_Users" DROP CONSTRAINT IF EXISTS ev_users_role_check;
 
 ALTER TABLE "EV_Users"
   ADD CONSTRAINT ev_users_role_check
-  CHECK (role IN ('SuperAdmin', 'SiteAdmin', 'User', 'Operator', 'Viewer'));
+  CHECK (role IN ('SuperAdmin', 'User'));
 
-COMMENT ON TABLE "EV_UserRoles" IS 'RFP: SuperAdmin, SiteAdmin, User (+ legacy Operator/Viewer)';
+COMMENT ON TABLE "EV_UserRoles" IS 'Application roles: SuperAdmin and User';
 
 INSERT INTO "EV_UserRoles" (code, name, description) VALUES
-  ('User', 'User', 'Mobile app — charge, sessions, RFID, payments'),
-  ('Operator', 'User (legacy)', 'Legacy DB value; maps to RFP User in apps'),
-  ('Viewer', 'User (legacy read-only)', 'Legacy DB value; maps to RFP User in apps')
+  ('SuperAdmin', 'Super Admin', 'Full web admin access'),
+  ('User', 'User', 'Mobile app — charge, sessions, RFID, payments')
 ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description;
@@ -684,9 +678,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   INSERT INTO "EV_Users" (email, password_hash, salt, full_name, role, department, status)
@@ -722,9 +714,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   UPDATE "EV_Users"
@@ -1327,7 +1317,7 @@ DECLARE r RECORD;
 BEGIN
   FOR r IN
     SELECT id FROM "EV_Users"
-    WHERE status = 'active' AND role IN ('SuperAdmin', 'SiteAdmin')
+    WHERE status = 'active' AND role = 'SuperAdmin'
   LOOP
     PERFORM ev_notify_user(r.id, p_title, p_message, p_type);
     n := n + 1;
@@ -1415,7 +1405,7 @@ BEGIN
     FROM "EV_Users" u
     LEFT JOIN "EV_UserPreferences" up ON up.user_id = u.id
     WHERE u.status = 'active'
-      AND u.role IN ('SuperAdmin', 'SiteAdmin')
+      AND u.role = 'SuperAdmin'
   LOOP
     IF ev_notification_pref_enabled(r.notifications, p_category) THEN
       PERFORM ev_notify_user(r.id, p_title, p_message, COALESCE(NULLIF(trim(p_type), ''), 'info'));
@@ -1438,7 +1428,7 @@ BEGIN
   FROM "EV_Users" u
   LEFT JOIN "EV_UserPreferences" up ON up.user_id = u.id
   WHERE u.status = 'active'
-    AND u.role IN ('SuperAdmin', 'SiteAdmin')
+    AND u.role = 'SuperAdmin'
     AND ev_notification_pref_enabled(COALESCE(up.notifications, ev_default_notifications()), p_category);
 END;
 $$;
@@ -4430,9 +4420,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   INSERT INTO "EV_Users" (email, password_hash, salt, full_name, role, department, status, created_at)
@@ -4470,9 +4458,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   UPDATE "EV_Users"
@@ -4518,9 +4504,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   v_status := CASE
@@ -4565,9 +4549,7 @@ DECLARE
 BEGIN
   v_db_role := CASE
     WHEN p_role IN ('Admin', 'SuperAdmin') THEN 'SuperAdmin'
-    WHEN p_role = 'SiteAdmin' THEN 'SiteAdmin'
-    WHEN p_role IN ('User', 'Operator', 'Viewer') THEN 'Operator'
-    ELSE 'Operator'
+    ELSE 'User'
   END;
 
   v_status := CASE
@@ -5910,8 +5892,7 @@ WHERE allow_admin_bypass IS DISTINCT FROM true;
 -- RFP demo logins:
 --   Mobile User (+ RFID): rajesh.kumar@dfccil.gov.in | suresh.nair@dfccil.gov.in
 --   Web Super Admin:      anita.desai@dfccil.gov.in
---   Web Site Admin:       deepak.mehta@dfccil.gov.in
---   (DB role Operator/Viewer → app displays as User)
+--   Mobile users are stored with role User.
 
 -- Optional reset (dev only):
 -- TRUNCATE "EV_Payments", "EV_Receipts", "EV_MeterValues", "EV_ChargingSessions",
@@ -5920,25 +5901,22 @@ WHERE allow_admin_bypass IS DISTINCT FROM true;
 
 INSERT INTO "EV_UserRoles" (code, name, description) VALUES
   ('SuperAdmin', 'Super Admin', 'RFP: full web admin access'),
-  ('SiteAdmin', 'Site Admin', 'RFP: site-level web admin'),
-  ('User', 'User', 'RFP: mobile charging app'),
-  ('Operator', 'User (legacy)', 'Legacy DB value; maps to RFP User'),
-  ('Viewer', 'User (legacy)', 'Legacy DB value; maps to RFP User')
+  ('User', 'User', 'Mobile charging app')
 ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description;
 
 INSERT INTO "EV_Users" (id, email, password_hash, salt, full_name, role, status, department, last_login_at, created_at) VALUES
-  ('a0000001-0000-4000-8000-000000000001', 'rajesh.kumar@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Rajesh Kumar', 'Operator', 'active', 'Operations', '2026-06-01 07:30:00+00', '2026-01-15'),
-  ('a0000001-0000-4000-8000-000000000002', 'amit.sharma@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Amit Sharma', 'Operator', 'active', 'Operations', '2026-06-01 08:05:00+00', '2026-02-01'),
-  ('a0000001-0000-4000-8000-000000000003', 'priya.singh@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Priya Singh', 'Operator', 'active', 'Logistics', '2026-06-01 07:45:00+00', '2026-01-20'),
-  ('a0000001-0000-4000-8000-000000000004', 'sunil.verma@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Sunil Verma', 'Operator', 'active', 'Logistics', '2026-06-01 08:10:00+00', '2026-03-10'),
-  ('a0000001-0000-4000-8000-000000000005', 'vikram.patel@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Vikram Patel', 'Operator', 'active', 'Operations', '2026-06-01 08:30:00+00', '2026-02-15'),
+  ('a0000001-0000-4000-8000-000000000001', 'rajesh.kumar@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Rajesh Kumar', 'User', 'active', 'Operations', '2026-06-01 07:30:00+00', '2026-01-15'),
+  ('a0000001-0000-4000-8000-000000000002', 'amit.sharma@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Amit Sharma', 'User', 'active', 'Operations', '2026-06-01 08:05:00+00', '2026-02-01'),
+  ('a0000001-0000-4000-8000-000000000003', 'priya.singh@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Priya Singh', 'User', 'active', 'Logistics', '2026-06-01 07:45:00+00', '2026-01-20'),
+  ('a0000001-0000-4000-8000-000000000004', 'sunil.verma@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Sunil Verma', 'User', 'active', 'Logistics', '2026-06-01 08:10:00+00', '2026-03-10'),
+  ('a0000001-0000-4000-8000-000000000005', 'vikram.patel@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Vikram Patel', 'User', 'active', 'Operations', '2026-06-01 08:30:00+00', '2026-02-15'),
   ('a0000001-0000-4000-8000-000000000006', 'anita.desai@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Anita Desai', 'SuperAdmin', 'active', 'IT', '2026-06-01 08:00:00+00', '2025-12-01'),
-  ('a0000001-0000-4000-8000-000000000007', 'manoj.tiwari@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Manoj Tiwari', 'Viewer', 'active', 'Management', '2026-05-31 16:20:00+00', '2026-04-05'),
-  ('a0000001-0000-4000-8000-000000000008', 'kavita.reddy@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Kavita Reddy', 'Operator', 'inactive', 'Operations', '2026-05-16 14:00:00+00', '2026-03-20'),
-  ('a0000001-0000-4000-8000-000000000009', 'deepak.mehta@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Deepak Mehta', 'SiteAdmin', 'active', 'Operations', '2026-06-01 09:00:00+00', '2026-02-01'),
-  ('a0000001-0000-4000-8000-00000000000a', 'suresh.nair@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Suresh Nair', 'Operator', 'active', 'Logistics', '2026-06-01 08:45:00+00', '2026-03-01')
+  ('a0000001-0000-4000-8000-000000000007', 'manoj.tiwari@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Manoj Tiwari', 'User', 'active', 'Management', '2026-05-31 16:20:00+00', '2026-04-05'),
+  ('a0000001-0000-4000-8000-000000000008', 'kavita.reddy@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Kavita Reddy', 'User', 'inactive', 'Operations', '2026-05-16 14:00:00+00', '2026-03-20'),
+  ('a0000001-0000-4000-8000-000000000009', 'deepak.mehta@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Deepak Mehta', 'User', 'active', 'Operations', '2026-06-01 09:00:00+00', '2026-02-01'),
+  ('a0000001-0000-4000-8000-00000000000a', 'suresh.nair@dfccil.gov.in', '58d127a9573f925e3066ae3b9381d88c2be6656ee5f371c61be99d405d1a98c4', 'ev_salt_2026', 'Suresh Nair', 'User', 'active', 'Logistics', '2026-06-01 08:45:00+00', '2026-03-01')
 ON CONFLICT (email) DO UPDATE SET
   password_hash = EXCLUDED.password_hash,
   salt = EXCLUDED.salt,
@@ -6043,7 +6021,7 @@ INSERT INTO "EV_Payments" (id, session_id, user_id, amount, gst_amount, total_am
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO "EV_AuditLogs" (id, user_id, action, entity_type, entity_id, details, ip_address, created_at) VALUES
-  ('ab000001-0000-4000-8000-000000000001', 'a0000001-0000-4000-8000-000000000006', 'User Created', 'User', 'a0000001-0000-4000-8000-000000000008', 'Created user Kavita Reddy with role Operator', '10.45.2.18', '2026-03-20 10:30:00+00'),
+  ('ab000001-0000-4000-8000-000000000001', 'a0000001-0000-4000-8000-000000000006', 'User Created', 'User', 'a0000001-0000-4000-8000-000000000008', 'Created user Kavita Reddy with role User', '10.45.2.18', '2026-03-20 10:30:00+00'),
   ('ab000001-0000-4000-8000-000000000002', 'a0000001-0000-4000-8000-000000000006', 'RFID Bound', 'RFID', 'd0000001-0000-4000-8000-000000000007', 'Bound RFID-DFCCIL-007 to user Kavita Reddy', '10.45.2.18', '2026-03-20 10:32:00+00'),
   ('ab000001-0000-4000-8000-000000000003', 'a0000001-0000-4000-8000-000000000006', 'Tariff Created', 'Tariff', 'e0000001-0000-4000-8000-000000000003', 'Created DC Fast Peak Hours tariff at ₹18/kWh', '10.45.2.18', '2026-03-15 09:00:00+00'),
   ('ab000001-0000-4000-8000-000000000004', 'a0000001-0000-4000-8000-000000000001', 'Remote Start', 'Session', 'f0000001-0000-4000-8000-000000000002', 'Started charging on MP-DC-004 Gun 1', '10.45.2.22', '2026-05-29 15:00:00+00'),

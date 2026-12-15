@@ -1,5 +1,5 @@
 export const mockAuditLogs = [
-  { id: "log-001", userId: "user-006", userName: "Anita Desai", action: "User Created", entityType: "User", entityId: "user-008", details: "Created user Kavita Reddy with role Operator", ipAddress: "10.45.2.18", createdAt: "2026-03-20T10:30:00Z" },
+  { id: "log-001", userId: "user-006", userName: "Anita Desai", action: "User Created", entityType: "User", entityId: "user-008", details: "Created user Kavita Reddy with role User", ipAddress: "10.45.2.18", createdAt: "2026-03-20T10:30:00Z" },
   { id: "log-002", userId: "user-006", userName: "Anita Desai", action: "RFID Bound", entityType: "RFID", entityId: "rfid-007", details: "Bound RFID-DFCCIL-007 to user Kavita Reddy", ipAddress: "10.45.2.18", createdAt: "2026-03-20T10:32:00Z" },
   { id: "log-003", userId: "user-006", userName: "Anita Desai", action: "Tariff Created", entityType: "Tariff", entityId: "tariff-003", details: "Created DC Fast Peak Hours tariff at ₹18/kWh", ipAddress: "10.45.2.18", createdAt: "2026-03-15T09:00:00Z" },
   { id: "log-004", userId: "user-001", userName: "Rajesh Kumar", action: "Remote Start", entityType: "Session", entityId: "sess-hist-007", details: "Started charging on MP-DC-001 Gun 2 for user-002 via RFID-DFCCIL-002", ipAddress: "10.45.2.22", createdAt: "2026-05-29T15:00:00Z" },
