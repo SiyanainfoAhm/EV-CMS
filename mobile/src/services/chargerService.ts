@@ -206,9 +206,8 @@ export async function fetchChargers(search = ""): Promise<Charger[]> {
     throw new Error(error.message || "Unable to load chargers");
   }
 
-  const list = await Promise.all(
-    (data ?? []).map((row) => withFreshConnectorStatuses(mapCharger(row as Record<string, unknown>)))
-  );
+  // The charger query already includes connector rows; do not issue one more request per charger.
+  const list = (data ?? []).map((row) => mapCharger(row as Record<string, unknown>));
   // Hide simulated unless Simulation Mode; never show decommissioned in mobile fleet.
   let filtered = list.filter((c) => String(c.status || "").toLowerCase() !== "decommissioned");
   filtered = isSimulationEnabled() ? filtered : filtered.filter((c) => !c.isSimulated);
