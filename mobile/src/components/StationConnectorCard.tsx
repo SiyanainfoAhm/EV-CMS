@@ -32,13 +32,17 @@ export default function StationConnectorCard({
   const powerLabel = formatUptoPowerKw(connector.maxPowerKw, charger.maxPowerKw);
 
   const statusBg =
-    status === "available" || status === "preparing"
+    status === "preparing"
+      ? "#dbeafe"
+      : status === "available"
       ? colors.emeraldMuted
       : status === "charging"
         ? colors.orangeMuted
         : "#f3f4f6";
   const statusFg =
-    status === "available" || status === "preparing"
+    status === "preparing"
+      ? "#1d4ed8"
+      : status === "available"
       ? colors.emerald
       : status === "charging"
         ? colors.orange
