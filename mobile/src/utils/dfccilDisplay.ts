@@ -145,7 +145,8 @@ export function connectorStatusLabel(
   soc?: number | null
 ): string {
   const s = normalizeConnectorStatus(status);
-  if (s === "available" || s === "preparing") return "Available";
+  if (s === "available") return "Available";
+  if (s === "preparing") return "Preparing";
   if (s === "charging") {
     if (soc != null && Number.isFinite(soc)) return `Charging - ${Math.round(soc)}%`;
     return "Charging";
