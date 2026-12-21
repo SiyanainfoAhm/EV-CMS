@@ -50,7 +50,12 @@ export class OcppGatewayError extends Error {
 
 async function gatewayFetch<T>(path: string, init?: RequestInit): Promise<T> {
   if (ssoConfig.enabled) {
-    const response = await protectedRequest({ action: "gateway", operation: path === "/ocpp/remote-start" ? "start" : "stop", payload: JSON.parse(String(init?.body || "{}")) });
+    const operation = path === "/ocpp/remote-start" ? "start"
+      : path === "/ocpp/remote-stop" ? "stop"
+      : path === "/ocpp/trigger-meter-values" ? "meter"
+      : null;
+    if (!operation) throw new OcppGatewayError("Unsupported charging gateway operation");
+    const response = await protectedRequest({ action: "gateway", operation, payload: JSON.parse(String(init?.body || "{}")) });
     const result = await response.json();
     if (!response.ok) throw new OcppGatewayError(result.error || "Charging request failed", response.status);
     const payload = JSON.parse(result.body || "{}");
@@ -110,6 +115,17 @@ export async function remoteStopTransaction(params: {
       transactionId: params.transactionId,
       bypassRfid: Boolean(params.bypassRfid),
     }),
+  });
+  return { accepted: Boolean(result.accepted) };
+}
+
+export async function triggerMeterValues(params: {
+  chargePointId: string;
+  connectorId: number;
+}): Promise<{ accepted: boolean }> {
+  const result = await gatewayFetch<{ accepted: boolean }>("/ocpp/trigger-meter-values", {
+    method: "POST",
+    body: JSON.stringify({ chargePointId: params.chargePointId, connectorId: params.connectorId }),
   });
   return { accepted: Boolean(result.accepted) };
 }

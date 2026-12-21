@@ -220,7 +220,11 @@ export default function LiveSessionScreen({ navigation }: Props) {
       navigatingRef.current = false;
       // Do not clear isAutoStopping mid-flight — prevents repeated stop calls.
       void load();
-      const id = setInterval(() => void load(), POLL_MS);
+      const id = setInterval(() => {
+        const current = sessionRef.current;
+        if (current) void chargingService.requestMeterValues(current).catch(() => undefined);
+        void load();
+      }, POLL_MS);
       const unsub = chargingService.subscribeActiveSession(() => void load());
       return () => {
         clearInterval(id);
