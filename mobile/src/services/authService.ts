@@ -3,7 +3,7 @@ import { mapDbRoleToAuthRole } from "../utils/rfpRoles";
 import { requireSupabase } from "../utils/supabaseClient";
 import { clearStoredSession, loadStoredSession, saveStoredSession, type StoredSession } from "../utils/sessionStorage";
 import type { User } from "../types";
-import { loginWithSso, restoreSsoSession, clearSsoSession, logoutSso } from "./ssoService";
+import { loginWithSso, restoreSsoSession, getCachedSsoSession, clearSsoSession, logoutSso, SsoBackendError } from "./ssoService";
 
 import { ssoConfig } from "../config/ssoConfig";
 import { setDataSession } from "../utils/ssoTransport";
@@ -67,6 +67,19 @@ export async function restoreSession(): Promise<User | null> {
   } catch (e) {
     if (version !== authVersion) return sessionUser;
     console.error("[authService] restoreSession failed:", e);
+    if (ssoConfig.enabled && !(e instanceof SsoBackendError && e.status === 401)) {
+      // A timeout, offline device, or 5xx is not proof that the application session was revoked.
+      // Keep the unexpired encrypted session and let protected requests retry when online.
+      const cached = await getCachedSsoSession().catch(() => null);
+      if (version !== authVersion) return sessionUser;
+      if (cached) {
+        applySession(cached);
+        return sessionUser;
+      }
+      if (sessionUser && sessionToken && sessionExpiresAtIso && Date.parse(sessionExpiresAtIso) > Date.now()) {
+        return sessionUser;
+      }
+    }
     await clearStoredSession();
     await clearSsoSession();
     setDataSession(null);
