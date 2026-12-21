@@ -65,8 +65,16 @@ async function gatewayOperation(body, auth, db) {
       .eq('charger_id', charger.id).eq('user_id', auth.user.id).eq('status', 'active').maybeSingle();
     if (!session) throw new AccessDenied('Cannot stop another user’s session');
     payload.transactionId = p.transactionId;
+  } else if (body.operation === 'meter') {
+    if (!Number.isInteger(p.connectorId) || p.connectorId < 1) throw new AccessDenied('Invalid connector');
+    const { data: session } = await db.from('EV_ChargingSessions').select('id')
+      .eq('charger_id', charger.id).eq('connector_id', p.connectorId)
+      .eq('user_id', auth.user.id).eq('status', 'active').limit(1).maybeSingle();
+    if (!session) throw new AccessDenied('Cannot request meter values for another user’s session');
+    payload.connectorId = p.connectorId;
   } else throw new AccessDenied('Unknown gateway operation');
-  return fetch(`${gateway.replace(/\/$/, '')}/ocpp/remote-${body.operation}`, {
+  const path = body.operation === 'meter' ? '/ocpp/trigger-meter-values' : `/ocpp/remote-${body.operation}`;
+  return fetch(`${gateway.replace(/\/$/, '')}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OCPP_GATEWAY_API_KEY}` },
     body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(15000),
   });

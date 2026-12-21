@@ -10,6 +10,27 @@ import type { StoredSession } from "../utils/sessionStorage";
 WebBrowser.maybeCompleteAuthSession();
 const SESSION_KEY = "ev_cms_sso_session";
 
+export class SsoBackendError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "SsoBackendError";
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function requireBackendUrl(): void {
   let url: URL;
   try { url = new URL(ssoConfig.backendUrl); } catch { throw new Error("DFCCIL SSO backend is not configured."); }
@@ -27,7 +48,7 @@ async function backend(action: string, body: Record<string, string> = {}, token?
     signal: AbortSignal.timeout(20000),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "SSO sign-in failed. Please try again.");
+  if (!response.ok) throw new SsoBackendError(result.error || "SSO sign-in failed. Please try again.", response.status);
   if (typeof result.token !== "string" || !result.token || !result.user?.id ||
       typeof result.expiresAt !== "string" || !Number.isFinite(Date.parse(result.expiresAt)) ||
       Date.parse(result.expiresAt) <= Date.now()) {
@@ -40,7 +61,11 @@ export async function loginWithSso(): Promise<StoredSession | null> {
   if (!ssoConfig.enabled || Platform.OS === "web") throw new Error("DFCCIL SSO is not enabled for this app.");
   requireBackendUrl();
   await retryPendingRevocations();
-  const discovery = await fetchDiscoveryAsync(ssoConfig.issuer);
+  const discovery = await withTimeout(
+    fetchDiscoveryAsync(ssoConfig.issuer),
+    12000,
+    "Could not reach DFCCIL sign-in. Check the emulator's internet and DNS, then try again."
+  );
   const nonce = Crypto.randomUUID();
   const request = new AuthRequest({
     clientId: ssoConfig.clientId,
@@ -73,15 +98,28 @@ export async function loginWithSso(): Promise<StoredSession | null> {
 export async function restoreSsoSession(): Promise<StoredSession | null> {
   if (Platform.OS === "web") return null;
   await retryPendingRevocations();
+  const session = await getCachedSsoSession();
+  if (!session) return null;
+  // Re-check the signature, user status and role on the backend on every restore.
+  return backend("session", {}, session.token);
+}
+
+/** Read the encrypted local session for offline UI continuity after a transient backend error. */
+export async function getCachedSsoSession(): Promise<StoredSession | null> {
+  if (Platform.OS === "web") return null;
   const stored = await SecureStore.getItemAsync(SESSION_KEY);
   if (!stored) return null;
-  const session = JSON.parse(stored) as StoredSession;
-  if (!session.token || !Number.isFinite(Date.parse(session.expiresAt)) || Date.parse(session.expiresAt) <= Date.now()) {
+  try {
+    const session = JSON.parse(stored) as StoredSession;
+    if (!session.token || !session.user?.id || !Number.isFinite(Date.parse(session.expiresAt)) || Date.parse(session.expiresAt) <= Date.now()) {
+      await clearSsoSession();
+      return null;
+    }
+    return session;
+  } catch {
     await clearSsoSession();
     return null;
   }
-  // Re-check the signature, user status and role on the backend on every restore.
-  return backend("session", {}, session.token);
 }
 
 export async function clearSsoSession(): Promise<void> {

@@ -5,6 +5,7 @@ import { requireUserId } from "./authService";
 import * as rfidService from "./rfidService";
 import * as sessionService from "./sessionService";
 import { assertChargerOnlineForMobile } from "./chargerService";
+import * as ocppService from "./ocppService";
 import type { ChargerTariff } from "./tariffService";
 import type { ChargingSession, PrepaidPaymentCalculation } from "../types";
 
@@ -546,10 +547,19 @@ export async function getActiveSession(userId?: string): Promise<ChargingSession
   return sessionService.getActiveSession(userId);
 }
 
+/** Ask the connected charger for a fresh sample while its live session is visible. */
+export async function requestMeterValues(session: Pick<ChargingSession, "chargePointId" | "connectorId">): Promise<void> {
+  if (!session.chargePointId || !Number.isInteger(Number(session.connectorId)) || Number(session.connectorId) < 1) return;
+  await ocppService.triggerMeterValues({
+    chargePointId: session.chargePointId,
+    connectorId: Number(session.connectorId),
+  });
+}
+
 export function subscribeActiveSession(onUpdate: () => void): () => void {
   if (ssoConfig.enabled) {
-    const interval = setInterval(onUpdate, 5000);
-    return () => clearInterval(interval);
+    // LiveSessionScreen owns the polling cadence and also requests a meter sample.
+    return () => undefined;
   }
   const channel = requireSupabase()
     .channel("mobile-active-session")
