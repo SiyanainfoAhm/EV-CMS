@@ -174,7 +174,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
       isAutoStoppingRef.current = true;
       setStopping(true);
       try {
-        const completed = await chargingService.stopCharging(s.id, user.id);
+        const completed = await chargingService.stopCharging(s.id, user.id, "prepaid-limit");
         finishToSummary(completed?.id ?? s.id);
       } catch (e) {
         isAutoStoppingRef.current = false;
@@ -259,7 +259,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
         isAutoStoppingRef.current = true;
         setStopping(true);
         try {
-          const completed = await chargingService.stopCharging(session.id, user?.id);
+          const completed = await chargingService.stopCharging(session.id, user?.id, "user-tap");
           finishToSummary(completed?.id ?? session.id);
         } catch (e) {
           isAutoStoppingRef.current = false;

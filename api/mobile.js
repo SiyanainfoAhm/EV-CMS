@@ -64,7 +64,14 @@ async function gatewayOperation(body, auth, db) {
     const { data: session } = await db.from('EV_ChargingSessions').select('id').eq('transaction_id', p.transactionId)
       .eq('charger_id', charger.id).eq('user_id', auth.user.id).eq('status', 'active').maybeSingle();
     if (!session) throw new AccessDenied('Cannot stop another user’s session');
-    payload.transactionId = p.transactionId;
+    const allowedReasons = new Set(['user-tap', 'prepaid-limit', 'session-cleanup', 'unspecified']);
+    const reason = typeof p.reason === 'string' && allowedReasons.has(p.reason) ? p.reason : 'unspecified';
+    Object.assign(payload, {
+      transactionId: p.transactionId,
+      sessionId: session.id,
+      source: 'mobile-app',
+      reason,
+    });
   } else if (body.operation === 'meter') {
     if (!Number.isInteger(p.connectorId) || p.connectorId < 1) throw new AccessDenied('Invalid connector');
     const { data: session } = await db.from('EV_ChargingSessions').select('id')

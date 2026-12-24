@@ -335,7 +335,17 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
       const session = current.session_id ? await sessionOf(current.session_id) : null;
       if (!session || session.status !== "active") return { attempt: await show(current) };
       const { data: charger } = await db.from("EV_Chargers").select("charge_point_id").eq("id", session.charger_id).maybeSingle();
-      const res = await send("remote-stop", { chargePointId: charger?.charge_point_id, transactionId: session.transaction_id, bypassRfid: true });
+      const res = await send("remote-stop", {
+        chargePointId: charger?.charge_point_id,
+        transactionId: session.transaction_id,
+        bypassRfid: true,
+        source: "mobile-prepaid",
+        reason: "prepaid-stop",
+        userId: auth.user.id,
+        sessionId: session.id,
+        paymentId: current.order_id,
+        attemptId: current.id,
+      });
       if (!res.ok) throw new PaymentError("The charger did not accept the stop request. Try again.", 502);
       return { attempt: await show(current) };
     }
