@@ -1,6 +1,7 @@
 import { requireSupabase } from "../utils/supabaseClient";
 import { formatSessionDuration } from "../utils/format";
 import { requireUserId } from "./authService";
+import { ssoConfig } from "../config/ssoConfig";
 import * as simulator from "./chargerSimulatorService";
 import * as ocppService from "./ocppService";
 import * as rfidService from "./rfidService";
@@ -456,11 +457,7 @@ export async function startSession(
   );
 }
 
-/**
- * Stop charging — prefer OCPP RemoteStop (same as web).
- * If the charger rejects (ghost/pre-OCPP CMS sessions), close the session in CMS
- * so the gun is freed and Live Session can end.
- */
+/** Stop charging — real chargers must confirm through OCPP; simulator closure is simulator-only. */
 export async function stopSession(sessionId: string, userId?: string): Promise<void> {
   const uid = userId ?? requireUserId();
   const session = await getSessionById(sessionId, uid);
@@ -490,6 +487,9 @@ export async function stopSession(sessionId: string, userId?: string): Promise<v
     (ageMs > 6 * 60 * 60 * 1000 && Number(session.energyKwh ?? 0) <= 0.01);
 
   if (looksOrphan || !ocppService.isOcppGatewayConfigured() || !chargePointId) {
+    if (ssoConfig.enabled) {
+      throw new Error("This session has no active charger transaction, so EV-CMS cannot safely stop the physical gun. Ask an administrator to check the charger status.");
+    }
     console.warn("[session] closing CMS session without RemoteStop (orphan/pre-OCPP)", sessionId);
     await simulator.simulateStopSession(sessionId);
     return;
@@ -503,15 +503,19 @@ export async function stopSession(sessionId: string, userId?: string): Promise<v
     if (result.accepted) {
       const stopped = await pollSessionStopped(sessionId, uid);
       if (!stopped) {
+        if (ssoConfig.enabled) {
+          throw new Error("The charger accepted the stop request but has not confirmed that charging stopped yet. Check the charger before retrying.");
+        }
         await simulator.simulateStopSession(sessionId);
       }
       return;
     }
-    // Charger rejected — typical for pre-OCPP / unknown transactionId.
+    if (ssoConfig.enabled) throw new Error("The physical charger rejected the stop request. Check the charger and try again.");
     console.warn("[session] RemoteStop rejected; force-closing CMS session", sessionId);
     await simulator.simulateStopSession(sessionId);
   } catch (e) {
-    console.warn("[session] RemoteStop failed; force-closing CMS session", e);
+    console.warn("[session] RemoteStop failed for physical charger", e);
+    if (ssoConfig.enabled) throw e instanceof Error ? e : new Error("Could not stop charging on the physical charger.");
     await simulator.simulateStopSession(sessionId);
   }
 }
