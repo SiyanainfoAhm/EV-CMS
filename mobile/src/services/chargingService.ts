@@ -531,10 +531,11 @@ export async function settleOfflineSessionBill(sessionId: string): Promise<void>
 
 export async function stopCharging(
   sessionId: string,
-  userId?: string
+  userId?: string,
+  reason: "user-tap" | "prepaid-limit" | "session-cleanup" | "unspecified" = "unspecified"
 ): Promise<ChargingSession | null> {
   const uid = userId ?? requireUserId();
-  await sessionService.stopSession(sessionId, uid);
+  await sessionService.stopSession(sessionId, uid, reason);
   try {
     await settleOfflineSessionBill(sessionId);
   } catch (e) {

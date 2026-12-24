@@ -106,6 +106,9 @@ export async function remoteStartTransaction(params: {
 export async function remoteStopTransaction(params: {
   chargePointId: string;
   transactionId: number;
+  sessionId?: string;
+  userId?: string;
+  reason?: "user-tap" | "prepaid-limit" | "session-cleanup" | "unspecified";
   bypassRfid?: boolean;
 }): Promise<{ accepted: boolean }> {
   const result = await gatewayFetch<{ accepted: boolean }>("/ocpp/remote-stop", {
@@ -113,6 +116,10 @@ export async function remoteStopTransaction(params: {
     body: JSON.stringify({
       chargePointId: params.chargePointId,
       transactionId: params.transactionId,
+      sessionId: params.sessionId,
+      userId: params.userId,
+      source: "mobile-app",
+      reason: params.reason ?? "unspecified",
       bypassRfid: Boolean(params.bypassRfid),
     }),
   });

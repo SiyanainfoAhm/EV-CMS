@@ -172,16 +172,33 @@ ocppRouter.post("/remote-start", async (req, res) => {
 
 ocppRouter.post("/remote-stop", async (req, res) => {
   try {
-    const { chargePointId, transactionId, bypassRfid } = req.body as {
+    const { chargePointId, transactionId, bypassRfid, source, reason, userId, sessionId, paymentId, attemptId, requestId } = req.body as {
       chargePointId?: string;
       transactionId?: number;
       bypassRfid?: boolean;
+      source?: string;
+      reason?: string;
+      userId?: string;
+      sessionId?: string;
+      paymentId?: string;
+      attemptId?: string;
+      requestId?: string;
     };
     if (!chargePointId || transactionId == null) {
       res.status(400).json({ accepted: false, error: "chargePointId, transactionId required" });
       return;
     }
     const cpId = String(chargePointId).toUpperCase();
+    const stopContext = {
+      requestId: String(requestId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`).slice(0, 80),
+      source: String(source || "unknown").slice(0, 64),
+      reason: String(reason || "unspecified").slice(0, 96),
+      userId: userId ? String(userId).slice(0, 80) : null,
+      sessionId: sessionId ? String(sessionId).slice(0, 80) : null,
+      paymentId: paymentId ? String(paymentId).slice(0, 96) : null,
+      attemptId: attemptId ? String(attemptId).slice(0, 80) : null,
+    };
+    console.info("[ocpp] RemoteStop requested", JSON.stringify({ ...stopContext, chargePointId: cpId, transactionId }));
     if (bypassRfid || config.bypassRfidAuth) {
       enableAdminRfidBypass(cpId);
     }
@@ -192,9 +209,14 @@ ocppRouter.post("/remote-stop", async (req, res) => {
     if (isSupabaseConfigured()) {
       const charger = await repo.findChargerByChargePointId(cpId);
       if (charger) {
-        await repo.logEvent(charger.id, cpId, null, "RemoteStopTransaction", { transactionId, response });
+        await repo.logEvent(charger.id, cpId, null, "RemoteStopTransaction", {
+          ...stopContext,
+          transactionId,
+          response,
+        });
       }
     }
+    console.info("[ocpp] RemoteStop response", JSON.stringify({ ...stopContext, chargePointId: cpId, transactionId, response }));
     res.json({ accepted, response });
   } catch (err) {
     res.status(502).json({

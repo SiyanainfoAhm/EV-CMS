@@ -200,6 +200,9 @@ export async function stopChargingSession(params: {
     chargePointId: params.chargePointId,
     transactionId: params.transactionId,
     bypassRfid: params.bypassRfid !== false,
+    source: "web-admin",
+    reason: "admin-panel-stop",
+    sessionId: params.sessionId,
   });
   return {
     success: result.accepted,
