@@ -221,8 +221,9 @@ export default function LiveSessionScreen({ navigation }: Props) {
       // Do not clear isAutoStopping mid-flight — prevents repeated stop calls.
       void load();
       const id = setInterval(() => {
-        const current = sessionRef.current;
-        if (current) void chargingService.requestMeterValues(current).catch(() => undefined);
+        // Poll telemetry already reported by the charger. Avoid repeatedly sending
+        // OCPP TriggerMessage commands: some physical charge points disconnect on
+        // unsupported or overly frequent requests.
         void load();
       }, POLL_MS);
       const unsub = chargingService.subscribeActiveSession(() => void load());
