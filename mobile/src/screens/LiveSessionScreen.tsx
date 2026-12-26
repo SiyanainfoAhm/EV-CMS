@@ -1,3 +1,4 @@
+import { sessionDisplayStatus } from "../utils/sessionLifecycle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -147,6 +148,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
   const { user } = useAuth();
   const [session, setSession] = useState<ChargingSession | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
   // False until the first session fetch finishes, so the screen shows a loader instead of blank/empty.
@@ -154,6 +156,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
   const lastSessionIdRef = useRef<string | null>(null);
   const navigatingRef = useRef(false);
   const isAutoStoppingRef = useRef(false);
+  const stopRequestInFlightRef = useRef(false);
   const sessionRef = useRef<ChargingSession | null>(null);
 
   const finishToSummary = useCallback(
@@ -172,14 +175,17 @@ export default function LiveSessionScreen({ navigation }: Props) {
       if (!shouldAutoStopSession(s, nowMs, progress)) return;
 
       isAutoStoppingRef.current = true;
+      stopRequestInFlightRef.current = true;
       setStopping(true);
       try {
         const completed = await chargingService.stopCharging(s.id, user.id, "prepaid-limit");
-        finishToSummary(completed?.id ?? s.id);
+        if (completed && completed.status !== "active") finishToSummary(completed.id);
+        else setStopPending(true);
       } catch (e) {
         isAutoStoppingRef.current = false;
         setError(e instanceof Error ? e.message : t("session.stopFailed"));
       } finally {
+        stopRequestInFlightRef.current = false;
         setStopping(false);
       }
     },
@@ -194,6 +200,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
       if (s) {
         if (lastSessionIdRef.current && lastSessionIdRef.current !== s.id) {
           isAutoStoppingRef.current = false;
+          setStopPending(false);
         }
         lastSessionIdRef.current = s.id;
         sessionRef.current = s;
@@ -249,22 +256,25 @@ export default function LiveSessionScreen({ navigation }: Props) {
   }, [session?.id, runAutoStopIfNeeded]);
 
   const stop = () => {
-    if (!session || isAutoStoppingRef.current) return;
+    if (!session || stopRequestInFlightRef.current) return;
     confirmAction(
       t("session.stopCharging"),
       t("session.stopConfirmBody"),
       t("common.confirm"),
       async () => {
-        if (isAutoStoppingRef.current) return;
+        if (stopRequestInFlightRef.current) return;
+        stopRequestInFlightRef.current = true;
         isAutoStoppingRef.current = true;
         setStopping(true);
         try {
           const completed = await chargingService.stopCharging(session.id, user?.id, "user-tap");
-          finishToSummary(completed?.id ?? session.id);
+          if (completed && completed.status !== "active") finishToSummary(completed.id);
+          else setStopPending(true);
         } catch (e) {
           isAutoStoppingRef.current = false;
           Alert.alert(t("common.error"), e instanceof Error ? e.message : t("session.stopFailed"));
         } finally {
+          stopRequestInFlightRef.current = false;
           setStopping(false);
         }
       },
@@ -316,7 +326,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
             <View style={styles.liveDot} />
             <Text style={styles.liveText}>{t("session.live", { defaultValue: "Live" })}</Text>
           </View>
-          <StatusBadge status={session.status || "charging"} />
+          <StatusBadge status={stopPending ? "Finishing" : sessionDisplayStatus(session)} />
         </View>
 
         <Text style={styles.charger}>
@@ -329,6 +339,11 @@ export default function LiveSessionScreen({ navigation }: Props) {
           {t("session.connector")} {session.connectorId}
           {session.chargePointId ? ` · ${session.chargePointId}` : ""}
         </Text>
+
+        {stopPending ? <Text style={styles.meta}>{t("session.stopPending")}</Text>
+          : sessionDisplayStatus(session) === "Preparing" ? <Text style={styles.meta}>
+            {t("session.preparingVehicle")}
+          </Text> : null}
 
         <View style={styles.stats}>
           <View style={styles.stat}>
@@ -367,7 +382,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
       </AppCard>
 
       <AppButton
-        title={t("session.stopCharging")}
+        title={stopPending ? t("session.retryStop") : t("session.stopCharging")}
         onPress={stop}
         variant="outline"
         loading={stopping}

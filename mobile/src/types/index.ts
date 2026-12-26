@@ -78,6 +78,7 @@ export interface PrepaidPaymentCalculation {
 }
 
 export interface ChargingSession {
+  connectorStatus?: string;
   id: string;
   chargerId?: string;
   chargerName: string;
