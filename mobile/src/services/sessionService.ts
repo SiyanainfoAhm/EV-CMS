@@ -1,3 +1,4 @@
+import { requestPhysicalStop } from "../utils/sessionLifecycle";
 import { requireSupabase } from "../utils/supabaseClient";
 import { formatSessionDuration } from "../utils/format";
 import { requireUserId } from "./authService";
@@ -10,7 +11,7 @@ import type { ChargingSession } from "../types";
 
 const select = `
   *,
-  EV_Chargers ( * ),
+  EV_Chargers ( *, EV_ChargerConnectors ( connector_id, status ) ),
   EV_Users ( full_name )
 `;
 
@@ -210,6 +211,8 @@ function mapRow(row: Record<string, unknown>): ChargingSession {
       "",
     chargePointId: (charger?.charge_point_id as string) ?? "",
     connectorId: row.connector_id as number,
+    connectorStatus: (charger?.EV_ChargerConnectors as Array<{ connector_id: number; status: string }> | undefined)
+      ?.find((connector) => Number(connector.connector_id) === Number(row.connector_id))?.status,
     transactionId: row.transaction_id != null ? Number(row.transaction_id) : null,
     energyKwh: Number(row.energy_kwh ?? 0),
     duration: formatSessionDuration(start, end),
@@ -456,11 +459,7 @@ export async function startSession(
   );
 }
 
-/**
- * Stop charging — prefer OCPP RemoteStop (same as web).
- * If the charger rejects (ghost/pre-OCPP CMS sessions), close the session in CMS
- * so the gun is freed and Live Session can end.
- */
+/** Physical sessions stay active until the charger confirms StopTransaction. */
 export async function stopSession(
   sessionId: string,
   userId?: string,
@@ -481,44 +480,20 @@ export async function stopSession(
     .maybeSingle();
   const isSimulated = Boolean((chargerRow as { is_simulated?: boolean } | null)?.is_simulated);
 
-  if (isSimulated || isSimulationEnabled()) {
+  if (isSimulated) {
     await simulator.simulateStopSession(sessionId);
     return;
   }
 
-  // Ghost/orphan sessions (created before OCPP wiring, or CMS-only): no live tx on charger.
-  const ageMs = Date.now() - new Date(session.startTime).getTime();
-  const looksOrphan =
-    transactionId == null ||
-    !Number.isFinite(Number(transactionId)) ||
-    (ageMs > 6 * 60 * 60 * 1000 && Number(session.energyKwh ?? 0) <= 0.01);
-
-  if (looksOrphan || !ocppService.isOcppGatewayConfigured() || !chargePointId) {
-    console.warn("[session] closing CMS session without RemoteStop (orphan/pre-OCPP)", sessionId);
-    await simulator.simulateStopSession(sessionId);
-    return;
+  if (transactionId == null || !Number.isFinite(Number(transactionId)) ||
+      !ocppService.isOcppGatewayConfigured() || !chargePointId) {
+    throw new Error("The physical charger transaction is unavailable. Check the charger before retrying.");
   }
 
-  try {
-    const result = await ocppService.remoteStopTransaction({
-      chargePointId,
-      transactionId: Number(transactionId),
-      sessionId,
-      userId: uid,
-      reason,
-    });
-    if (result.accepted) {
-      const stopped = await pollSessionStopped(sessionId, uid);
-      if (!stopped) {
-        await simulator.simulateStopSession(sessionId);
-      }
-      return;
-    }
-    // Charger rejected — typical for pre-OCPP / unknown transactionId.
-    console.warn("[session] RemoteStop rejected; force-closing CMS session", sessionId);
-    await simulator.simulateStopSession(sessionId);
-  } catch (e) {
-    console.warn("[session] RemoteStop failed; force-closing CMS session", e);
-    await simulator.simulateStopSession(sessionId);
-  }
+  await requestPhysicalStop(
+    () => ocppService.remoteStopTransaction({
+      chargePointId, transactionId: Number(transactionId), sessionId, userId: uid, reason,
+    }),
+    () => pollSessionStopped(sessionId, uid)
+  );
 }

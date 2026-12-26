@@ -394,11 +394,8 @@ export async function startTransaction(params: {
   }
   if (sessionError) throw sessionError;
 
-  await getSupabase()
-    .from("EV_ChargerConnectors")
-    .update({ status: "Charging", updated_at: now })
-    .eq("charger_id", params.chargerId)
-    .eq("connector_id", params.connectorId);
+  // StartTransaction opens a transaction; the physical gun may still be preparing.
+  // StatusNotification is authoritative for the connector state.
 
   await getSupabase()
     .from("EV_Chargers")
