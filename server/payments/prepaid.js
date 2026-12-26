@@ -41,11 +41,7 @@ const usableStatus = (s) => ["online", "available"].includes(String(s || "").toL
 
 export const ABANDON_AFTER_MS = 30 * 60000;
 
-/**
- * Whether an unpaid order may be closed so a new one can be created. Only allowed when a fresh
- * DFCCIL status check shows the gateway closed it, or the checkout was never started and is old
- * enough that the gateway session has lapsed. Anything that may still be charged is kept open.
- */
+/** Cancel a pending app order only after a fresh gateway check confirms no payment is in progress. */
 export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
   const status = gatewayStatus;
   if (["TIMEOUT", "AMOUNT_MISMATCH"].includes(status)) return { ok: true, state: "failed" };
@@ -53,6 +49,9 @@ export function abandonVerdict(row, gatewayStatus, now = Date.now()) {
     return { ok: false, message: "DFCCIL shows a payment in progress on this order. Wait for it to finish, then refresh." };
   if (row.order_id && !status)
     return { ok: false, message: "DFCCIL status could not be confirmed just now. Refresh status and try again." };
+  // INITIATED means the order exists but DFCCIL has not begun processing a payment.
+  // The user explicitly chose Cancel, so release this unpaid order immediately.
+  if (status === "INITIATED") return { ok: true, state: "cancelled" };
   const age = now - Date.parse(row.created_at);
   if (age < ABANDON_AFTER_MS) {
     const minutes = Math.ceil((ABANDON_AFTER_MS - age) / 60000);
@@ -174,11 +173,7 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
   // Reconcile verified prepaid orders into the standard payment history table.
   const syncVerifiedPayment = async (row) => {
     if (row?.payment_state !== "paid") return row;
-    const paymentId = await saveVerifiedPayment(row, row.session_id ?? null);
-    if (row.payment_id !== paymentId) {
-      await update(row.id, { payment_id: paymentId });
-      return load(row.id);
-    }
+    await saveVerifiedPayment(row, row.session_id ?? null);
     return row;
   };
   // Links the OCPP session the gateway created after RemoteStart, and writes the paid limits onto it.
@@ -194,8 +189,8 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     if (limitError) throw rpcError(limitError);
     // EV_Payments is the source used by mobile payment history. Create exactly one row
     // for this verified DFCCIL order, linked to the session discovered after RemoteStart.
-    const paymentId = await saveVerifiedPayment(row, session.id);
-    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString(), payment_id: paymentId });
+    await saveVerifiedPayment(row, session.id);
+    await update(row.id, { session_id: session.id, mock_started_at: new Date().toISOString() });
     return load(row.id);
   };
   // Shows the order, adopting a just-started session and resolving the order once its session has ended.
@@ -259,22 +254,50 @@ export async function prepaidOperation(input, auth, db, env = process.env, reque
     if (input.attemptId != null && !uuid.test(input.attemptId)) throw new PaymentError("Invalid prepaid reference.");
     let row = await load(input.attemptId);
     // A status lookup without an attempt id is used when entering the payment screen.
-    // Never resume a pending or paid order for a different charger/gun or plan.
-    if (!input.attemptId && row?.payment_state === "pending" && (
+    // If the user chose a different gun, ask DFCCIL for the old order's current state
+    // before deciding whether that pending order should block the new selection.
+    const differentSelection = !input.attemptId && row && (
       row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId) ||
       (input.planId != null && row.plan_id !== input.planId) || row.plan_mode !== input.planMode ||
       Number(row.plan_value) !== Number(input.planValue) || Number(row.amount) !== Number(input.amount)
-    )) throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
-    const verified = row ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil) : null;
+    );
+    if (differentSelection && row.payment_state === "pending" && row.order_id) {
+      const result = await fetchGatewayStatus(asAttempt(row), config, dfccil);
+      await store.finalizeStatus(row, {
+        orderId: result.orderId, appId: result.appId, amount: result.amount,
+        status: result.status, statusGroup: result.statusGroup, hasReceipt: result.hasReceipt === true,
+      });
+      row = await load(row.id);
+      if (row.payment_state === "pending") {
+        const verdict = abandonVerdict(row, result.status);
+        if (!verdict.ok) throw new PaymentError(verdict.message, 409);
+        const { data: expired, error: expireError } = await db.from(ledger).update({ payment_state: verdict.state })
+          .eq("id", row.id).eq("user_id", auth.user.id).eq("payment_state", "pending").select("id");
+        if (expireError) throw rpcError(expireError);
+        if (expired?.length) return { attempt: null };
+        // A concurrent payment status update won the race; re-read it before allowing another order.
+        row = await load(row.id);
+        if (row.payment_state === "pending")
+          throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+      }
+      if (["failed", "cancelled"].includes(row.payment_state)) return { attempt: null };
+    } else if (differentSelection && row?.payment_state === "pending") {
+      throw new PaymentError("Another payment is still pending. Check its status before choosing a different gun or plan.", 409);
+    }
+    const verified = row
+      ? row.payment_state === "pending"
+        ? await verifyPaymentStatus(auth, asAttempt(row), store, config, dfccil)
+        : asAttempt(row)
+      : null;
     row = verified ? await syncVerifiedPayment(verified) : null;
     const attempt = row ? await show(row) : null;
     // Looking up the open order (no id): one whose session just ended is now resolved, so it no longer blocks a new order.
     if (!input.attemptId && attempt?.startState === "completed") return { attempt: null };
-    // Reconcile the session before guarding a paid attempt; a completed session must not
-    // block the user from selecting a different gun.
+    // show() first reconciles a finished session by stamping mock_stopped_at. Keep the
+    // cross-gun guard only while the previous paid attempt remains unresolved.
     if (!input.attemptId && attempt?.paymentState === "paid" && attempt.startState !== "completed" && (
       row.charger_id !== input.chargerId || Number(row.connector_id) !== Number(input.connectorId)
-    )) throw new PaymentError("Your previous payment is still linked to another charging session. Open that session before choosing a different gun.", 409);
+    )) throw new PaymentError("Your previous payment is still reserved for another gun. Check its status before choosing a different gun.", 409);
     return { attempt };
   }
 

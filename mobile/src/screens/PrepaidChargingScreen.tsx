@@ -35,10 +35,10 @@ async function prepaid(operation: string, values: Record<string, unknown> = {}):
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Asks the user a yes/no question; resolves true for the action button. */
-const ask = (title: string, body: string, action: string) =>
+const ask = (title: string, body: string, action: string, cancelLabel = "Later") =>
   new Promise<boolean>((resolve) =>
     Alert.alert(title, body, [
-      { text: "Later", style: "cancel", onPress: () => resolve(false) },
+      { text: cancelLabel, style: "cancel", onPress: () => resolve(false) },
       { text: action, onPress: () => resolve(true) },
     ], { cancelable: false }));
 
@@ -97,9 +97,21 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
           current = await poll(current.attemptId, (a) => a?.paymentState === "pending", 4);
           if (current?.paymentState === "pending") {
             const again = current.checkoutUrl
-              ? await ask("Payment not completed", "The DFCCIL payment was not completed.", "Pay now")
-              : await ask("Payment not confirmed yet", "DFCCIL hasn't confirmed this payment yet. Please don't pay again.", "Check again");
-            if (!again) return leave();
+              ? await ask("Payment not completed", "Retry payment to reopen this order, or cancel it and choose a different charger.", "Retry payment", "Cancel order")
+              : await ask("Payment not confirmed yet", "DFCCIL hasn't confirmed this payment yet. Please don't pay again.", "Check again", "Cancel order");
+            if (!again) {
+              // Cancel only releases the order after the server verifies with DFCCIL
+              // that payment has not started (or is terminal).
+              try {
+                await prepaid("abandon", { attemptId: current.attemptId });
+              } catch (e) {
+                return leave(
+                  "Order not cancelled",
+                  e instanceof Error ? e.message : "DFCCIL has not confirmed that payment processing stopped."
+                );
+              }
+              return leave();
+            }
             if (!current.checkoutUrl) current = await prepaid("status", { attemptId: current.attemptId });
           }
           continue;

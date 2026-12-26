@@ -1,3 +1,4 @@
+import { sessionDisplayStatus } from "../utils/sessionLifecycle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet, Alert, ActivityIndicator } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
@@ -23,9 +24,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "LiveSession">;
 const POLL_MS = 5000;
 
 function formatEnergy(kwh: number): string {
-  // Physical chargers can report at low power and with coarse meter resolution.
-  // Show millikWh so small, genuine increases are visible in the live screen.
-  return Number.isFinite(kwh) ? kwh.toFixed(3) : "0.000";
+  return Number.isFinite(kwh) ? kwh.toFixed(2) : "0.00";
 }
 
 function formatPower(kw: number | undefined | null): string {
@@ -55,6 +54,7 @@ type SessionLimitProgress = {
   mode: "time" | "amount";
   progressPercent: number;
   limitTitle: string;
+  usedLabel: string;
   limitMinutes?: number;
   elapsedMinutes?: number;
   amountLimit?: number;
@@ -76,10 +76,12 @@ function getSessionLimitProgress(
     const elapsedMs = Number.isFinite(startMs) ? Math.max(0, nowMs - startMs) : 0;
     const elapsedMinutes = elapsedMs / 60_000;
     const progressPercent = clampPercent((elapsedMinutes / limitMinutes) * 100);
+    const usedMins = Math.min(limitMinutes, Math.floor(elapsedMinutes));
     return {
       mode: "time",
       progressPercent,
       limitTitle: `Time limit: ${limitMinutes} min`,
+      usedLabel: `${usedMins} min of ${limitMinutes} min used`,
       limitMinutes,
       elapsedMinutes,
     };
@@ -93,6 +95,7 @@ function getSessionLimitProgress(
     mode: "amount",
     progressPercent,
     limitTitle: `Amount limit: ${formatCurrency(amountLimit)}`,
+    usedLabel: `${formatCurrency(currentBill)} of ${formatCurrency(amountLimit)} used`,
     amountLimit,
     currentBill,
   };
@@ -145,6 +148,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
   const { user } = useAuth();
   const [session, setSession] = useState<ChargingSession | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
   // False until the first session fetch finishes, so the screen shows a loader instead of blank/empty.
@@ -152,6 +156,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
   const lastSessionIdRef = useRef<string | null>(null);
   const navigatingRef = useRef(false);
   const isAutoStoppingRef = useRef(false);
+  const stopRequestInFlightRef = useRef(false);
   const sessionRef = useRef<ChargingSession | null>(null);
 
   const finishToSummary = useCallback(
@@ -170,14 +175,17 @@ export default function LiveSessionScreen({ navigation }: Props) {
       if (!shouldAutoStopSession(s, nowMs, progress)) return;
 
       isAutoStoppingRef.current = true;
+      stopRequestInFlightRef.current = true;
       setStopping(true);
       try {
         const completed = await chargingService.stopCharging(s.id, user.id, "prepaid-limit");
-        finishToSummary(completed?.id ?? s.id);
+        if (completed && completed.status !== "active") finishToSummary(completed.id);
+        else setStopPending(true);
       } catch (e) {
         isAutoStoppingRef.current = false;
         setError(e instanceof Error ? e.message : t("session.stopFailed"));
       } finally {
+        stopRequestInFlightRef.current = false;
         setStopping(false);
       }
     },
@@ -192,6 +200,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
       if (s) {
         if (lastSessionIdRef.current && lastSessionIdRef.current !== s.id) {
           isAutoStoppingRef.current = false;
+          setStopPending(false);
         }
         lastSessionIdRef.current = s.id;
         sessionRef.current = s;
@@ -219,9 +228,9 @@ export default function LiveSessionScreen({ navigation }: Props) {
       // Do not clear isAutoStopping mid-flight — prevents repeated stop calls.
       void load();
       const id = setInterval(() => {
-        // Refresh the session from charger-reported MeterValues. Do not send repeated
-        // OCPP TriggerMessage commands from the app: some physical charge points
-        // disconnect when they receive unsupported or overly frequent triggers.
+        // Poll telemetry already reported by the charger. Avoid repeatedly sending
+        // OCPP TriggerMessage commands: some physical charge points disconnect on
+        // unsupported or overly frequent requests.
         void load();
       }, POLL_MS);
       const unsub = chargingService.subscribeActiveSession(() => void load());
@@ -247,22 +256,25 @@ export default function LiveSessionScreen({ navigation }: Props) {
   }, [session?.id, runAutoStopIfNeeded]);
 
   const stop = () => {
-    if (!session || isAutoStoppingRef.current) return;
+    if (!session || stopRequestInFlightRef.current) return;
     confirmAction(
       t("session.stopCharging"),
       t("session.stopConfirmBody"),
       t("common.confirm"),
       async () => {
-        if (isAutoStoppingRef.current) return;
+        if (stopRequestInFlightRef.current) return;
+        stopRequestInFlightRef.current = true;
         isAutoStoppingRef.current = true;
         setStopping(true);
         try {
           const completed = await chargingService.stopCharging(session.id, user?.id, "user-tap");
-          finishToSummary(completed?.id ?? session.id);
+          if (completed && completed.status !== "active") finishToSummary(completed.id);
+          else setStopPending(true);
         } catch (e) {
           isAutoStoppingRef.current = false;
           Alert.alert(t("common.error"), e instanceof Error ? e.message : t("session.stopFailed"));
         } finally {
+          stopRequestInFlightRef.current = false;
           setStopping(false);
         }
       },
@@ -300,6 +312,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
   }
 
   const durationLive = formatSessionDuration(session.startTime, new Date(now).toISOString());
+  const liveBill = estimateLiveBill(session);
   const progressPercent = limitProgress?.progressPercent ?? 0;
 
   return (
@@ -313,7 +326,7 @@ export default function LiveSessionScreen({ navigation }: Props) {
             <View style={styles.liveDot} />
             <Text style={styles.liveText}>{t("session.live", { defaultValue: "Live" })}</Text>
           </View>
-          <StatusBadge status={session.status || "charging"} />
+          <StatusBadge status={stopPending ? "Finishing" : sessionDisplayStatus(session)} />
         </View>
 
         <Text style={styles.charger}>
@@ -326,6 +339,11 @@ export default function LiveSessionScreen({ navigation }: Props) {
           {t("session.connector")} {session.connectorId}
           {session.chargePointId ? ` · ${session.chargePointId}` : ""}
         </Text>
+
+        {stopPending ? <Text style={styles.meta}>{t("session.stopPending")}</Text>
+          : sessionDisplayStatus(session) === "Preparing" ? <Text style={styles.meta}>
+            {t("session.preparingVehicle")}
+          </Text> : null}
 
         <View style={styles.stats}>
           <View style={styles.stat}>
@@ -346,17 +364,25 @@ export default function LiveSessionScreen({ navigation }: Props) {
           <View style={styles.limitBlock}>
             <Text style={styles.limitSection}>{t("session.sessionLimit", { defaultValue: "Session limit" })}</Text>
             <Text style={styles.limitTitle}>{limitProgress.limitTitle}</Text>
+            <Text style={styles.usedLabel}>{limitProgress.usedLabel}</Text>
+
             <View style={styles.progressTrack}>
               <View style={[styles.progressFill, { width: `${progressPercent}%` }]} />
             </View>
-            <Text style={styles.progressPct}>{progressPercent.toFixed(1)}%</Text>
+            <Text style={styles.progressPct}>{Math.round(progressPercent)}%</Text>
           </View>
         ) : null}
 
+        {liveBill != null ? (
+          <Text style={styles.amount}>
+            {t("session.estimatedAmount", { defaultValue: "Estimated bill" })}:{" "}
+            {formatCurrency(liveBill)}
+          </Text>
+        ) : null}
       </AppCard>
 
       <AppButton
-        title={t("session.stopCharging")}
+        title={stopPending ? t("session.retryStop") : t("session.stopCharging")}
         onPress={stop}
         variant="outline"
         loading={stopping}
@@ -418,6 +444,13 @@ const styles = StyleSheet.create({
     color: colors.text,
     textAlign: "center",
   },
+  usedLabel: {
+    marginTop: 4,
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.orange,
+    textAlign: "center",
+  },
   progressTrack: {
     marginTop: spacing.md,
     height: 10,
@@ -432,6 +465,13 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "800",
     color: colors.emerald,
+    textAlign: "center",
+  },
+  amount: {
+    marginTop: spacing.md,
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.text,
     textAlign: "center",
   },
   button: { marginTop: spacing.lg },
