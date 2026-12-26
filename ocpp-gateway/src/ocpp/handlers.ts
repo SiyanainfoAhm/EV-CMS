@@ -186,6 +186,13 @@ async function handleCall(
         break;
       }
 
+      case "DataTransfer": {
+        // OCPP 1.6 requires a status; an empty payload makes some chargers drop the socket.
+        console.log(`[ocpp] DataTransfer from ${conn.chargePointId}`, payload);
+        sendResult(conn, uniqueId, { status: "Accepted" });
+        break;
+      }
+
       default:
         console.warn(`[ocpp] Unsupported action from CP ${conn.chargePointId}: ${action}`);
         sendResult(conn, uniqueId, {});

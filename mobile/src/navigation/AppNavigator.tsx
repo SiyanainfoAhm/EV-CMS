@@ -1,4 +1,4 @@
-import { dfccilPaymentTestEnabled } from "../config/dfccilPaymentConfig";
+import { dfccilPaymentTestEnabled, dfccilPaymentsEnabled } from "../config/dfccilPaymentConfig";
 import PrepaidChargingScreen from "../screens/PrepaidChargingScreen";
 import ProductionPaymentTestScreen from "../screens/ProductionPaymentTestScreen";
 import { ActivityIndicator, View, StyleSheet } from "react-native";
@@ -91,7 +91,7 @@ function MainStack() {
       <Stack.Screen name="SessionSummary" component={SessionSummaryScreen} />
       <Stack.Screen name="SessionHistory" component={SessionHistoryScreen} />
       <Stack.Screen name="PaymentHistory" component={PaymentHistoryScreen} />
-      {dfccilPaymentTestEnabled ? <Stack.Screen name="PrepaidCharging" component={PrepaidChargingScreen} /> : null}
+      {dfccilPaymentsEnabled || dfccilPaymentTestEnabled ? <Stack.Screen name="PrepaidCharging" component={PrepaidChargingScreen} /> : null}
       {dfccilPaymentTestEnabled ? <Stack.Screen name="ProductionPaymentTest" component={ProductionPaymentTestScreen} /> : null}
       {__DEV__ ? <Stack.Screen name="MockPayment" component={MockPaymentScreen} /> : null}
       <Stack.Screen name="DfccilPayment" component={DfccilPaymentScreen} />

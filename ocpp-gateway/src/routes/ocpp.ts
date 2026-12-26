@@ -20,6 +20,17 @@ function ocppWebSocketUrl(chargePointId: string): string {
   return `${config.ocppWsPath}/${encodeURIComponent(chargePointId.toUpperCase())}`;
 }
 
+
+function callerInfo(req: { headers: Record<string, unknown>; ip?: string }): string {
+  const h = req.headers;
+  return JSON.stringify({
+    ip: h["fly-client-ip"] ?? h["x-forwarded-for"] ?? req.ip,
+    origin: h["origin"] ?? null,
+    referer: h["referer"] ?? null,
+    userAgent: String(h["user-agent"] ?? "").slice(0, 160),
+  });
+}
+
 /** Full fleet: every charger in DB + live OCPP socket status (unlimited count). */
 ocppRouter.get("/fleet", async (_req, res) => {
   if (!isSupabaseConfigured()) {
@@ -69,6 +80,7 @@ ocppRouter.get("/connected", (_req, res) => {
 });
 
 ocppRouter.post("/remote-start", async (req, res) => {
+  console.log("[ocpp] RemoteStart caller", callerInfo(req as never));
   try {
     const { chargePointId, connectorId, idTag, bypassRfid, prepaidPaid, paymentId, sessionId, userId } =
       req.body as {
@@ -171,6 +183,7 @@ ocppRouter.post("/remote-start", async (req, res) => {
 });
 
 ocppRouter.post("/remote-stop", async (req, res) => {
+  console.warn("[ocpp] RemoteStop caller", callerInfo(req as never));
   try {
     const { chargePointId, transactionId, bypassRfid, source, reason, userId, sessionId, paymentId, attemptId, requestId } = req.body as {
       chargePointId?: string;
@@ -227,6 +240,7 @@ ocppRouter.post("/remote-stop", async (req, res) => {
 });
 
 ocppRouter.post("/reset", async (req, res) => {
+  console.warn("[ocpp] Reset requested", JSON.stringify(req.body), callerInfo(req as never));
   try {
     const { chargePointId, type } = req.body as { chargePointId?: string; type?: string };
     if (!chargePointId) {

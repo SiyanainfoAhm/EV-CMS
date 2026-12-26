@@ -17,6 +17,14 @@ export class SsoBackendError extends Error {
   }
 }
 
+function requireBackendUrl(): void {
+  let url: URL;
+  try { url = new URL(ssoConfig.backendUrl); } catch { throw new Error("DFCCIL SSO backend is not configured."); }
+  const localDevelopment = __DEV__ && url.protocol === "http:" &&
+    ["10.0.2.2", "127.0.0.1", "localhost"].includes(url.hostname);
+  if (url.protocol !== "https:" && !localDevelopment) throw new Error("DFCCIL SSO requires an HTTPS backend.");
+}
+
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -29,14 +37,6 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
   } finally {
     if (timer) clearTimeout(timer);
   }
-}
-
-function requireBackendUrl(): void {
-  let url: URL;
-  try { url = new URL(ssoConfig.backendUrl); } catch { throw new Error("DFCCIL SSO backend is not configured."); }
-  const localDevelopment = __DEV__ && url.protocol === "http:" &&
-    ["10.0.2.2", "127.0.0.1", "localhost"].includes(url.hostname);
-  if (url.protocol !== "https:" && !localDevelopment) throw new Error("DFCCIL SSO requires an HTTPS backend.");
 }
 
 async function backend(action: string, body: Record<string, string> = {}, token?: string): Promise<StoredSession> {

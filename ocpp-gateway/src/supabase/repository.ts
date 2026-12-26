@@ -78,6 +78,18 @@ export async function listFleetChargers(): Promise<FleetChargerRow[]> {
   return (data ?? []) as FleetChargerRow[];
 }
 
+export async function markChargerOnline(chargePointId: string): Promise<void> {
+  const charger = await findChargerByChargePointId(chargePointId);
+  if (!charger) return;
+  const now = new Date().toISOString();
+  const { error } = await getSupabase()
+    .from("EV_Chargers")
+    .update({ status: "online", last_heartbeat_at: now, updated_at: now })
+    .eq("id", charger.id)
+    .not("status", "in", "(decommissioned,faulted)");
+  if (error) throw error;
+}
+
 export async function markChargerOffline(chargePointId: string): Promise<void> {
   const charger = await findChargerByChargePointId(chargePointId);
   if (!charger) return;

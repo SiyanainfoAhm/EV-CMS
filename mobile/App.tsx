@@ -1,7 +1,7 @@
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { NavigationContainer } from "@react-navigation/native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { I18nextProvider } from "react-i18next";
 import { StyleSheet, View } from "react-native";
 import { AuthProvider } from "./src/context/AuthContext";
@@ -32,12 +32,14 @@ export default function App() {
         <SafeAreaProvider style={styles.root}>
           <ConfirmProvider>
             <AuthProvider>
-              <NavigationContainer ref={navigationRef}>
-                <View style={styles.root}>
-                  <StatusBar style="dark" />
-                  <AppNavigator />
-                </View>
-              </NavigationContainer>
+              <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+                <StatusBar style="dark" />
+                <NavigationContainer ref={navigationRef}>
+                  <View style={styles.root}>
+                    <AppNavigator />
+                  </View>
+                </NavigationContainer>
+              </SafeAreaView>
             </AuthProvider>
           </ConfirmProvider>
         </SafeAreaProvider>

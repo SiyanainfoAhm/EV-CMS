@@ -118,9 +118,7 @@ export default function PaymentHistoryScreen({ navigation }: Props) {
                 style={styles.downloadBtn}
               />
             </>
-          ) : (
-            <Text style={styles.receiptMuted}>{t("receipt.noReceipt")}</Text>
-          )}
+          ) : null}
         </AppCard>
       ))}
     </ScrollView>
@@ -134,7 +132,6 @@ const styles = StyleSheet.create({
   amount: { fontSize: 18, fontWeight: "700", color: colors.text },
   meta: { color: colors.textMuted, marginVertical: 4, fontSize: 13 },
   receipt: { marginTop: 8, fontSize: 12, color: colors.emerald },
-  receiptMuted: { marginTop: 8, fontSize: 12, color: colors.textMuted },
   downloadBtn: { marginTop: spacing.sm },
   error: { color: colors.danger, marginBottom: spacing.sm },
   empty: { textAlign: "center", color: colors.textMuted, marginTop: spacing.lg },

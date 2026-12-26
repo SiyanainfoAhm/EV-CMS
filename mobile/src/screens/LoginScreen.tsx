@@ -36,6 +36,8 @@ export default function LoginScreen() {
     try {
       const result = await signInSso();
       if (!result.success && !result.cancelled) setError(result.error || "DFCCIL sign-in failed.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "DFCCIL sign-in failed.");
     } finally {
       setLoading(false);
     }
@@ -68,6 +70,7 @@ export default function LoginScreen() {
             title={language === "hi" ? "DFCCIL से साइन इन करें" : "Sign in with DFCCIL"}
             onPress={handleSso}
             disabled={loading}
+            loading={loading}
             variant="outline"
             style={{ marginBottom: spacing.md }}
           />
