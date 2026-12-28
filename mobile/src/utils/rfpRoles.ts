@@ -46,4 +46,4 @@ export function getMobileMenuRoutes(role: string): readonly string[] {
 }
 
 export const MOBILE_ADMIN_NOTICE =
-  "Please use the Web Admin Dashboard for admin operations. This mobile view is monitoring-only.";
+  "This mobile view is for monitoring and charger resets. Please use the Web Admin Dashboard for other admin operations.";

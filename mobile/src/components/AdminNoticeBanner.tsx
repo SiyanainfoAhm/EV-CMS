@@ -7,7 +7,7 @@ import { spacing } from "../theme/spacing";
 export default function AdminNoticeBanner() {
   return (
     <AppCard style={styles.card}>
-      <Text style={styles.title}>Admin account — monitoring only</Text>
+      <Text style={styles.title}>Admin account</Text>
       <Text style={styles.body}>{MOBILE_ADMIN_NOTICE}</Text>
     </AppCard>
   );

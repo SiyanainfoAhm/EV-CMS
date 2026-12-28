@@ -44,6 +44,24 @@ export function storagePolicy(path, method, body, user) {
   if (!match[1] && ['POST','PUT'].includes(method)) return body;
   throw new AccessDenied('Storage operation is not exposed');
 }
+// Reset reboots the whole charger, so it is limited to administrators and always audited.
+async function resetCharger(p, auth, db, send) {
+  if (!['SuperAdmin', 'SiteAdmin'].includes(auth.user.role)) throw new AccessDenied('Administrator access required');
+  if (!['Soft', 'Hard'].includes(p.type)) throw new AccessDenied('Invalid reset type');
+  const { data: charger, error } = await db.from('EV_Chargers').select('id').eq('charge_point_id', p.chargePointId).maybeSingle();
+  if (error || !charger) throw new AccessDenied('Charger not found');
+  let outcome = 'no response from gateway';
+  try {
+    const response = await send('/ocpp/reset', { chargePointId: p.chargePointId, type: p.type });
+    const result = await response.clone().json().catch(() => ({}));
+    outcome = response.ok && result.accepted === true ? 'accepted' : 'not accepted';
+    return response;
+  } finally {
+    const { error: auditError } = await db.from('EV_AuditLogs').insert({ user_id: auth.user.id, action: 'mobile_charger_reset',
+      entity_type: 'charger', entity_id: charger.id, details: `${p.type} reset on ${p.chargePointId} from mobile: ${outcome}` });
+    if (auditError) console.error('[mobile] charger reset audit failed', { code: auditError.code });
+  }
+}
 async function gatewayOperation(body, auth, db) {
   const gateway = process.env.OCPP_GATEWAY_API_URL;
   if (!gateway?.startsWith('https://') || !process.env.OCPP_GATEWAY_API_KEY) {
@@ -51,6 +69,11 @@ async function gatewayOperation(body, auth, db) {
   }
   const p = body.payload;
   if (!p || typeof p.chargePointId !== 'string' || p.bypassRfid) throw new AccessDenied('Invalid charging request');
+  const send = (path, payload) => fetch(`${gateway.replace(/\/$/, '')}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OCPP_GATEWAY_API_KEY}` },
+    body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(15000),
+  });
+  if (body.operation === 'reset') return resetCharger(p, auth, db, send);
   if (auth.user.role !== 'User') throw new AccessDenied('Mobile administrators have monitoring access only');
   const payload = { chargePointId: p.chargePointId, bypassRfid: false, userId: auth.user.id };
   const { data: charger, error } = await db.from('EV_Chargers').select('id').eq('charge_point_id', p.chargePointId).maybeSingle();
@@ -81,10 +104,7 @@ async function gatewayOperation(body, auth, db) {
     payload.connectorId = p.connectorId;
   } else throw new AccessDenied('Unknown gateway operation');
   const path = body.operation === 'meter' ? '/ocpp/trigger-meter-values' : `/ocpp/remote-${body.operation}`;
-  return fetch(`${gateway.replace(/\/$/, '')}${path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OCPP_GATEWAY_API_KEY}` },
-    body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(15000),
-  });
+  return send(path, payload);
 }
 export async function dataRequest(body, auth, db = database()) {
   if (body.action === 'rfid-bind') {
@@ -123,9 +143,11 @@ export async function dataRequest(body, auth, db = database()) {
       update.prepaid_duration_minutes = body.value;
       update.prepaid_expires_at = new Date(Date.now() + body.value * 60000).toISOString();
     } else {
-      const { data: charger } = await db.from('EV_Chargers').select('tariff_id').eq('id', session.charger_id).single();
+      const { data: charger } = await db.from('EV_Chargers').select('tariff_id,charger_type').eq('id', session.charger_id).single();
       let q = db.from('EV_Tariffs').select('rate_per_kwh,session_fee,gst_percent').eq('is_active', true);
-      q = charger?.tariff_id ? q.eq('id', charger.tariff_id) : q.eq('is_default', true);
+      // No tariff on the charger means the active default for its type, as shown in the CMS and app.
+      q = charger?.tariff_id ? q.eq('id', charger.tariff_id)
+        : q.ilike('applies_to', String(charger?.charger_type || '').trim()).order('created_at', { ascending: true });
       const { data: tariff, error } = await q.limit(1).maybeSingle();
       if (error || !tariff || !(Number(tariff.rate_per_kwh) > 0)) throw new AccessDenied('A server-configured tariff is required');
       const energyAmount = body.value / (1 + Number(tariff.gst_percent || 0) / 100) - Number(tariff.session_fee || 0);

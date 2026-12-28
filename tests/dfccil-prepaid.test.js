@@ -22,6 +22,8 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     await db.exec('ALTER TABLE "EV_ChargerConnectors" ADD COLUMN connector_type text, ADD COLUMN max_power_kw numeric, ADD COLUMN status text');
     await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_ocpp_start.sql", import.meta.url), "utf8"));
     await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_min_amount.sql", import.meta.url), "utf8"));
+    await db.exec('ALTER TABLE "EV_Tariffs" ADD COLUMN applies_to text, ADD COLUMN created_at timestamptz DEFAULT now()');
+    await db.exec(await readFile(new URL("../supabase/migrations/20261228_dfccil_prepaid_type_default_tariff.sql", import.meta.url), "utf8"));
     const ids = Array.from({ length: 6 }, () => randomUUID());
     const [user, subject, other, otherSubject, charger, tariff] = ids;
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\'),($3,$4,\'User\',\'active\')', ids.slice(0, 4));
@@ -40,6 +42,22 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     const [small, smallSubject] = [randomUUID(), randomUUID()];
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\')', [small, smallSubject]);
     assert.equal((await reserve(small, smallSubject, "amount", 10, 10)).rows[0].result.attempt.amount, 10, "amounts below the old ₹50 minimum are allowed");
+    // A charger with no usable tariff of its own is priced from the active default for its type.
+    const tariffUsed = async () => {
+      const [id, virtual] = [randomUUID(), randomUUID()];
+      await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\')', [id, virtual]);
+      return (await reserve(id, virtual, "amount", 100, 100)).rows[0].result.attempt.tariff_id;
+    };
+    const [acDefault, dcDefault] = [randomUUID(), randomUUID()];
+    await db.query('INSERT INTO "EV_Tariffs" VALUES($1,15,0,18,true,\'AC Slow\'),($2,1,0,0,true,\'DC Fast\')', [acDefault, dcDefault]);
+    await db.query('UPDATE "EV_Chargers" SET charger_type=\'DC Fast\' WHERE id=$1', [charger]);
+    assert.equal(await tariffUsed(), tariff, "a linked tariff wins over the type default");
+    await db.query('UPDATE "EV_Tariffs" SET is_active=false WHERE id=$1', [tariff]);
+    assert.equal(await tariffUsed(), dcDefault, "an inactive linked tariff falls back to the type default");
+    await db.query('UPDATE "EV_Chargers" SET tariff_id=NULL WHERE id=$1', [charger]);
+    assert.equal(await tariffUsed(), dcDefault, "no linked tariff uses the type default");
+    await db.query('UPDATE "EV_Tariffs" SET is_active=false WHERE id=$1', [dcDefault]);
+    await assert.rejects(tariffUsed(), /PREPAID_CONNECTOR_OR_TARIFF_UNAVAILABLE/);
     await db.query('UPDATE "EV_DfccilDemoOrders" SET order_id=\'ORDER12345\' WHERE id=$1', [first.attempt.id]);
     await assert.rejects(db.query('UPDATE "EV_DfccilDemoOrders" SET mock_started_at=now() WHERE id=$1', [first.attempt.id]), /check constraint/);
     const verify = (amount) => db.query("SELECT * FROM ev_dfccil_verify_demo($1,$2,$3)", [user, first.attempt.id,

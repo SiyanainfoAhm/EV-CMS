@@ -127,6 +127,32 @@ test('unsafe charging and foreign payment requests never reach the gateway', asy
     if(oldKey === undefined) delete process.env.OCPP_GATEWAY_API_KEY;else process.env.OCPP_GATEWAY_API_KEY=oldKey;
   }
 });
+test('only administrators can reset a charger, with a valid type, and every attempt is audited', async () => {
+  const oldUrl = process.env.OCPP_GATEWAY_API_URL, oldKey = process.env.OCPP_GATEWAY_API_KEY, oldFetch = globalThis.fetch;
+  const sent = [], audits = [];
+  let known = true, reply = () => Response.json({ accepted: true });
+  const db = {from(table){return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:known?{id:other}:null,error:null};},
+    async insert(row){assert.equal(table,'EV_AuditLogs');audits.push(row);return {error:null};}};}};
+  const reset = (type, role) => dataRequest({action:'gateway',operation:'reset',payload:{chargePointId:'CP-1',type,userId:other}},{user:{...user,role}},db);
+  try {
+    process.env.OCPP_GATEWAY_API_URL='https://gateway.example.test';process.env.OCPP_GATEWAY_API_KEY='test-only';
+    globalThis.fetch = async (url, init) => { sent.push([url, JSON.parse(init.body)]); return reply(); };
+    await assert.rejects(reset('Soft','User'), /Administrator access required/);
+    await assert.rejects(reset('Medium','SuperAdmin'), /Invalid reset type/);
+    known = false; await assert.rejects(reset('Soft','SuperAdmin'), /Charger not found/); known = true;
+    assert.equal(sent.length, 0); assert.equal(audits.length, 0);
+    assert.deepEqual(await (await reset('Soft','SiteAdmin')).json(), {accepted:true});
+    await reset('Hard','SuperAdmin');
+    assert.deepEqual(sent, [['https://gateway.example.test/ocpp/reset',{chargePointId:'CP-1',type:'Soft'}],['https://gateway.example.test/ocpp/reset',{chargePointId:'CP-1',type:'Hard'}]]);
+    assert.match(audits[1].details, /Hard reset on CP-1 from mobile: accepted/); assert.equal(audits[1].user_id, user.id);
+    reply = () => { throw new Error('offline'); };
+    await assert.rejects(reset('Hard','SuperAdmin')); assert.match(audits[2].details, /no response/);
+  } finally {
+    globalThis.fetch = oldFetch;
+    if(oldUrl === undefined) delete process.env.OCPP_GATEWAY_API_URL;else process.env.OCPP_GATEWAY_API_URL=oldUrl;
+    if(oldKey === undefined) delete process.env.OCPP_GATEWAY_API_KEY;else process.env.OCPP_GATEWAY_API_KEY=oldKey;
+  }
+});
 test('mutation requests are not given unsafe PostgREST row limits', () => {
   const {url} = secureQuery('/rest/v1/EV_Notifications?limit=1&offset=10','PATCH',user);
   assert.equal(url.searchParams.has('limit'),false);assert.equal(url.searchParams.has('offset'),false);

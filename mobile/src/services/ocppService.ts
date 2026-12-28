@@ -53,6 +53,7 @@ async function gatewayFetch<T>(path: string, init?: RequestInit): Promise<T> {
     const operation = path === "/ocpp/remote-start" ? "start"
       : path === "/ocpp/remote-stop" ? "stop"
       : path === "/ocpp/trigger-meter-values" ? "meter"
+      : path === "/ocpp/reset" ? "reset"
       : null;
     if (!operation) throw new OcppGatewayError("Unsupported charging gateway operation");
     const response = await protectedRequest({ action: "gateway", operation, payload: JSON.parse(String(init?.body || "{}")) });
@@ -122,6 +123,15 @@ export async function remoteStopTransaction(params: {
       reason: params.reason ?? "unspecified",
       bypassRfid: Boolean(params.bypassRfid),
     }),
+  });
+  return { accepted: Boolean(result.accepted) };
+}
+
+/** Admin only. Soft restarts the charger software; Hard reboots the whole charger. */
+export async function resetCharger(chargePointId: string, type: "Soft" | "Hard"): Promise<{ accepted: boolean }> {
+  const result = await gatewayFetch<{ accepted: boolean }>("/ocpp/reset", {
+    method: "POST",
+    body: JSON.stringify({ chargePointId, type }),
   });
   return { accepted: Boolean(result.accepted) };
 }
