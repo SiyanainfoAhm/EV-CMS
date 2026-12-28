@@ -302,12 +302,24 @@ export async function startCharging(
 
   const hasSessionLimit = options?.prepaidMode != null;
   if (hasSessionLimit) {
-    await applyPrepaidLimitsToLiveSession(session.id, {
-      ...options,
-      paymentMode: options.paymentMode ?? "offline",
-      paymentStatus: options.paymentStatus ?? "unpaid",
-      settlementStatus: options.settlementStatus ?? "pending_collection",
-    });
+    try {
+      await applyPrepaidLimitsToLiveSession(session.id, {
+        ...options,
+        paymentMode: options.paymentMode ?? "offline",
+        paymentStatus: options.paymentStatus ?? "unpaid",
+        settlementStatus: options.settlementStatus ?? "pending_collection",
+      });
+    } catch (e) {
+      // Without a saved limit nothing would auto-stop this session, so never leave it running.
+      const reason = e instanceof Error ? e.message : "Could not save charging limits";
+      try {
+        await sessionService.stopSession(session.id, uid, "session-cleanup");
+      } catch (stopError) {
+        console.warn("[session] stop after limit failure failed:", stopError);
+        throw new Error(`${reason}. Charging may still be running without a limit; stop it from Live Session.`);
+      }
+      throw new Error(`${reason}. Charging was stopped because the selected limit could not be applied.`);
+    }
   }
 
   return session;

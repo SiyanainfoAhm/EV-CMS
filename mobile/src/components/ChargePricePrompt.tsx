@@ -68,6 +68,8 @@ type Props = {
   > | null;
   onCancel: () => void;
   onConfirm: (result: PrepaidPlanResult) => void;
+  /** When set, shows a second button that starts charging with the same limit but no payment. */
+  onContinueWithoutPayment?: (result: PrepaidPlanResult) => void;
 };
 
 type Selection =
@@ -75,7 +77,7 @@ type Selection =
   | { kind: "custom" }
   | null;
 
-export default function ChargePricePrompt({ visible, payFirst, charger, onCancel, onConfirm }: Props) {
+export default function ChargePricePrompt({ visible, payFirst, charger, onCancel, onConfirm, onContinueWithoutPayment }: Props) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<PrepaidMode>("amount");
@@ -265,7 +267,7 @@ export default function ChargePricePrompt({ visible, payFirst, charger, onCancel
     setInlineError("");
   };
 
-  const confirm = () => {
+  const confirm = (submit: (result: PrepaidPlanResult) => void) => {
     if (!canPay || !resolved.calculation || resolved.value == null || !selection || !charger || !tariff) return;
 
     const isCustom = selection.kind === "custom";
@@ -305,7 +307,7 @@ export default function ChargePricePrompt({ visible, payFirst, charger, onCancel
       session_fee: tariff.sessionFee,
     });
 
-    onConfirm({
+    submit({
       mode,
       plan,
       isCustom,
@@ -518,10 +520,19 @@ export default function ChargePricePrompt({ visible, payFirst, charger, onCancel
 
             <AppButton
               title={payFirst ? "Continue to payment" : t("prepaid.payAndStart")}
-              onPress={confirm}
+              onPress={() => confirm(onConfirm)}
               style={styles.btn}
               disabled={!canPay}
             />
+            {onContinueWithoutPayment ? (
+              <AppButton
+                title={t("prepaid.continueWithoutPayment", { defaultValue: "Continue without payment gateway" })}
+                onPress={() => confirm(onContinueWithoutPayment)}
+                variant="outline"
+                style={styles.btn}
+                disabled={!canPay}
+              />
+            ) : null}
             <AppButton title={t("common.cancel")} onPress={onCancel} variant="outline" style={styles.btn} />
           </ScrollView>
         </View>

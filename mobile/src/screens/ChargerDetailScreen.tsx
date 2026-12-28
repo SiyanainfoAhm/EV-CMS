@@ -19,12 +19,14 @@ import AppButton from "../components/AppButton";
 import StationChargerBlock from "../components/StationChargerBlock";
 import ChargePricePrompt, { type PrepaidPlanResult } from "../components/ChargePricePrompt";
 import AdminNoticeBanner from "../components/AdminNoticeBanner";
+import ConfirmDialog from "../components/ConfirmDialog";
 import * as chargerService from "../services/chargerService";
 import * as chargingService from "../services/chargingService";
 import * as tariffService from "../services/tariffService";
+import * as ocppService from "../services/ocppService";
 import { useAuth } from "../context/AuthContext";
-import { dfccilPaymentsEnabled } from "../config/dfccilPaymentConfig";
-import { isMobileEndUser } from "../utils/rfpRoles";
+import { dfccilPaymentsEnabled, paymentBypassEnabled } from "../config/dfccilPaymentConfig";
+import { isMobileAdmin, isMobileEndUser } from "../utils/rfpRoles";
 import { showChargingErrorAlert } from "../utils/chargingErrors";
 import { useSupabaseRealtime } from "../hooks/useSupabaseRealtime";
 import {
@@ -49,6 +51,7 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const canCharge = user ? isMobileEndUser(user.role) : false;
+  const canReset = user ? isMobileAdmin(user.role) : false;
   const chargerId = route.params.id;
 
   const [charger, setCharger] = useState<Charger | undefined>();
@@ -60,6 +63,8 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [limitPrompt, setLimitPrompt] = useState<"charging" | null>(null);
+  const [resetType, setResetType] = useState<"Soft" | "Hard" | null>(null);
+  const [resetting, setResetting] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -144,11 +149,11 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
     setLimitPrompt(mode);
   };
 
-  const startCharging = async (result: PrepaidPlanResult) => {
+  const startCharging = async (result: PrepaidPlanResult, skipPayment = false) => {
     if (!charger || !selectedConnector || !user) return;
     setLimitPrompt(null);
     // DFCCIL is the only real payment gateway: Start Charging pays first, then the server starts OCPP charging.
-    if (dfccilPaymentsEnabled) {
+    if (dfccilPaymentsEnabled && !skipPayment) {
       navigation.navigate("PrepaidCharging", {
         chargerId: charger.id,
         connectorId: selectedConnector.connectorId,
@@ -189,6 +194,30 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
     }
   };
 
+  const confirmReset = async () => {
+    if (!charger || !resetType || resetting) return;
+    setResetting(true);
+    let title = t("common.error");
+    let message = t("charger.reset.rejected");
+    try {
+      const { accepted } = await ocppService.resetCharger(charger.chargePointId, resetType);
+      if (accepted) {
+        title = t("common.success");
+        message = t("charger.reset.sent");
+      }
+    } catch (e) {
+      message = e instanceof Error ? e.message : t("charger.reset.rejected");
+    } finally {
+      setResetting(false);
+      setResetType(null);
+    }
+    Alert.alert(title, message);
+    void load();
+  };
+
+  const chargerReachable = !["offline", "decommissioned"].includes(
+    String(charger?.status || "offline").toLowerCase().trim()
+  );
   const ctaEnabled = Boolean(charger && selectedConnector) && canCharge && !busy;
 
   return (
@@ -276,6 +305,30 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
               </View>
             )}
 
+            {canReset ? (
+              <View style={styles.resetCard}>
+                <Text style={styles.placeholderTitle}>{t("charger.reset.title")}</Text>
+                <Text style={styles.placeholderBody}>
+                  {t(chargerReachable ? "charger.reset.help" : "charger.reset.offline")}
+                </Text>
+                <View style={styles.resetRow}>
+                  <AppButton
+                    title={t("charger.reset.soft")}
+                    variant="outline"
+                    onPress={() => setResetType("Soft")}
+                    disabled={!chargerReachable || resetting}
+                    style={[styles.resetButton, !chargerReachable && styles.resetDisabled]}
+                  />
+                  <AppButton
+                    title={t("charger.reset.hard")}
+                    onPress={() => setResetType("Hard")}
+                    disabled={!chargerReachable || resetting}
+                    style={[styles.resetButton, styles.resetHard, !chargerReachable && styles.resetDisabled]}
+                  />
+                </View>
+              </View>
+            ) : null}
+
             {!canCharge ? <AdminNoticeBanner /> : null}
           </>
         ) : !error ? (
@@ -311,7 +364,26 @@ export default function ChargerDetailScreen({ navigation, route }: Props) {
         payFirst={dfccilPaymentsEnabled}
         charger={charger ?? null}
         onCancel={() => setLimitPrompt(null)}
-        onConfirm={startCharging}
+        onConfirm={(result) => void startCharging(result)}
+        onContinueWithoutPayment={
+          dfccilPaymentsEnabled && paymentBypassEnabled ? (result) => void startCharging(result, true) : undefined
+        }
+      />
+
+      <ConfirmDialog
+        visible={resetType !== null}
+        title={t(resetType === "Hard" ? "charger.reset.hard" : "charger.reset.soft")}
+        subtitle={charger?.chargePointId}
+        message={[
+          t(resetType === "Hard" ? "charger.reset.hardConfirm" : "charger.reset.softConfirm"),
+          busyConnectors.size > 0 ? t("charger.reset.activeWarning") : "",
+        ].filter(Boolean).join("\n\n")}
+        confirmLabel={t("charger.reset.confirm")}
+        cancelLabel={t("common.cancel")}
+        destructive
+        loading={resetting}
+        onCancel={() => { if (!resetting) setResetType(null); }}
+        onConfirm={() => void confirmReset()}
       />
     </View>
   );
@@ -372,6 +444,19 @@ const styles = StyleSheet.create({
   },
   placeholderTitle: { fontSize: 16, fontWeight: "700", color: colors.text },
   placeholderBody: { marginTop: 8, fontSize: 13, color: colors.textMuted, lineHeight: 20 },
+  resetCard: {
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginTop: spacing.md,
+    marginBottom: spacing.md,
+  },
+  resetRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  resetButton: { flex: 1, paddingHorizontal: spacing.sm },
+  resetHard: { backgroundColor: colors.danger },
+  resetDisabled: { opacity: 0.4 },
   stickyBar: {
     position: "absolute",
     left: 0,

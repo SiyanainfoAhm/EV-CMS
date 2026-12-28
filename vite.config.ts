@@ -99,5 +99,12 @@ export default defineConfig({
   server: {
     port: 3000,
     host: "0.0.0.0",
+    // Vercel functions do not run under `vite`; use the hosted SSO endpoints for local sign-in.
+    proxy: {
+      "^/api/oidc-(token|userinfo|jwks)$": {
+        target: "https://ev-cms-rho.vercel.app",
+        changeOrigin: true,
+      },
+    },
   },
 });

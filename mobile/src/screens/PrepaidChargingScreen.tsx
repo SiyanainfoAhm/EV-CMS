@@ -74,8 +74,11 @@ export default function PrepaidChargingScreen({ navigation, route }: Props) {
 
     const flow = async (): Promise<void> => {
       // Resume an open order (never pay twice); otherwise create the order for the chosen plan.
-      let current = await prepaid("status", { chargerId, connectorId, planId, amount, ...plan })
-        ?? await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
+      let current = await prepaid("status", { chargerId, connectorId, planId, amount, ...plan });
+      // The lookup can find an earlier order that DFCCIL has since cancelled or failed. That order is closed,
+      // so it must not end this new attempt. Reusing requestId keeps "create" from duplicating this one.
+      if (!current || current.paymentState === "cancelled" || current.paymentState === "failed")
+        current = await prepaid("create", { chargerId, connectorId, planId, amount, requestId, ...plan });
 
       while (!finished.current) {
         if (!current) return leave();
