@@ -49,6 +49,7 @@ FROM (
     ('amount'::text, 50::numeric, '₹50'::text, 10),
     ('amount', 100, '₹100', 20),
     ('amount', 500, '₹500', 30),
+    ('time', 1, '1 min', 35),
     ('time', 10, '10 min', 40),
     ('time', 15, '15 min', 50),
     ('time', 30, '30 min', 60),

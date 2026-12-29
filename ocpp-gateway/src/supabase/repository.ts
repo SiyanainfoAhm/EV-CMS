@@ -1,6 +1,7 @@
 import { getSupabase } from "./client.js";
 import { config } from "../config.js";
 import { isAdminRfidBypassActive } from "../ocpp/adminBypass.js";
+import { prepaidAmountStopThresholdKwh } from "../ocpp/prepaidStop.js";
 
 export interface ChargerRow {
   id: string;
@@ -517,7 +518,7 @@ export async function recordMeterValues(params: {
   const { data: session, error: findError } = await getSupabase()
     .from("EV_ChargingSessions")
     .select(
-      "id, start_time, start_meter, energy_kwh, prepaid_mode, prepaid_value, prepaid_energy_cap_kwh, prepaid_expires_at, prepaid_duration_minutes, prepaid_total_inr, tariff_id, transaction_id, payment_status, payment_mode"
+      "id, start_time, updated_at, start_meter, energy_kwh, prepaid_mode, prepaid_value, prepaid_energy_cap_kwh, prepaid_expires_at, prepaid_duration_minutes, prepaid_total_inr, tariff_id, transaction_id, payment_status, payment_mode"
     )
     .eq("transaction_id", params.transactionId)
     .eq("status", "active")
@@ -669,11 +670,18 @@ export async function recordMeterValues(params: {
         }
       }
     }
-    if (cap > 0 && sessionEnergyKwh >= cap) {
+    const previousSampleMs = Date.parse(String(session.updated_at ?? ""));
+    const currentSampleMs = Date.parse(params.sampledAt);
+    const observedIntervalSeconds = (currentSampleMs - previousSampleMs) / 1000;
+    const meterIntervalSeconds = Number.isFinite(observedIntervalSeconds) && observedIntervalSeconds > 0 && observedIntervalSeconds <= 120
+      ? observedIntervalSeconds
+      : 10;
+    const stopThresholdKwh = prepaidAmountStopThresholdKwh(cap, Number(powerKw), meterIntervalSeconds);
+    if (cap > 0 && sessionEnergyKwh >= stopThresholdKwh) {
       return {
         shouldRemoteStop: true,
         transactionId: params.transactionId,
-        reason: "prepaid_amount",
+        reason: "prepaid_amount_buffer",
       };
     }
   }
