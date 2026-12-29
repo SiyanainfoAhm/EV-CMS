@@ -7,7 +7,7 @@ import type { Charger, PrepaidMode, PrepaidPaymentCalculation } from "../types";
 
 export const MIN_PREPAID_AMOUNT = 1;
 export const MAX_PREPAID_AMOUNT = 10000;
-export const MIN_PREPAID_MINUTES = 10;
+export const MIN_PREPAID_MINUTES = 1;
 export const MAX_PREPAID_MINUTES = 240;
 
 export const DEFAULT_AMOUNT_CHIPS = [50, 100, 500, 1000] as const;
@@ -133,7 +133,7 @@ export function validatePrepaidMinutes(minutes: unknown): PrepaidValidationResul
     return { valid: false, value: raw, error: "Enter a valid duration" };
   }
   if (raw < MIN_PREPAID_MINUTES) {
-    return { valid: false, value: raw, error: "Minimum duration is 10 minutes" };
+    return { valid: false, value: raw, error: `Minimum duration is ${MIN_PREPAID_MINUTES} minute` };
   }
   if (raw > MAX_PREPAID_MINUTES) {
     return { valid: false, value: raw, error: "Maximum duration is 240 minutes" };

@@ -23,7 +23,9 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_ocpp_start.sql", import.meta.url), "utf8"));
     await db.exec(await readFile(new URL("../supabase/migrations/20261202_dfccil_prepaid_min_amount.sql", import.meta.url), "utf8"));
     await db.exec('ALTER TABLE "EV_Tariffs" ADD COLUMN applies_to text, ADD COLUMN created_at timestamptz DEFAULT now()');
+    await db.exec('ALTER TABLE "EV_PrepaidPlans" ADD COLUMN label text, ADD COLUMN sort_order integer');
     await db.exec(await readFile(new URL("../supabase/migrations/20261228_dfccil_prepaid_type_default_tariff.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261229_dfccil_prepaid_minute_floor.sql", import.meta.url), "utf8"));
     const ids = Array.from({ length: 6 }, () => randomUUID());
     const [user, subject, other, otherSubject, charger, tariff] = ids;
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\'),($3,$4,\'User\',\'active\')', ids.slice(0, 4));
@@ -39,6 +41,10 @@ test("prepaid reserves the selected amount and server-priced time, and verifies 
     assert.equal(first.attempt.amount, 50);
     assert.equal((await reserve(user, subject, "amount", 50, 50, request)).rows[0].result.created, false);
     assert.equal((await reserve(other, otherSubject, "time", 10, 218.3)).rows[0].result.attempt.amount, 218.3);
+    const [minuteUser, minuteSubject] = [randomUUID(), randomUUID()];
+    await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\')', [minuteUser, minuteSubject]);
+    assert.equal((await reserve(minuteUser, minuteSubject, "time", 1, 27.14)).rows[0].result.attempt.plan_value, 1,
+      "one-minute prepaid time plans are accepted by the server");
     const [small, smallSubject] = [randomUUID(), randomUUID()];
     await db.query('INSERT INTO "EV_Users" VALUES($1,$2,\'User\',\'active\')', [small, smallSubject]);
     assert.equal((await reserve(small, smallSubject, "amount", 10, 10)).rows[0].result.attempt.amount, 10, "amounts below the old ₹50 minimum are allowed");

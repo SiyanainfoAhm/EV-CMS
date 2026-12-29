@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
 import { VirtualChargePoint } from "../src/virtual/virtualChargePoint.js";
+import { prepaidAmountStopThresholdKwh } from "../src/ocpp/prepaidStop.js";
+
+test("prepaid amount cutoff stops at the last virtual meter sample before the cap", () => {
+  const threshold = prepaidAmountStopThresholdKwh(2, 30, 10);
+  const previousTickKwh = 1.909;
+  const nextTickKwh = 1.992;
+  assert.ok(previousTickKwh < threshold, "do not stop a full sample early");
+  assert.ok(nextTickKwh >= threshold, "stop on the last meter report before the cap");
+});
 
 test("virtual charge point runs a full OCPP 1.6 remote start/meter/stop cycle", async () => {
   const seen: string[] = [];
