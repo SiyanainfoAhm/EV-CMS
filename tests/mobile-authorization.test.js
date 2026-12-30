@@ -172,3 +172,11 @@ test('RFID binding rejects reserved tags, administrators and already-owned cards
   assert.throws(() => rpcBody('bind_ev_rfid_to_user',{p_user_id:user.id,p_card_id:other},user));
   assert.throws(() => secureWrite('EV_RFIDCards','POST',{uid:'MOBILE-'+other},user));
 });
+
+test('charger lists exclude retired chargers, even if the client asks otherwise', () => {
+  const user = { id: '00000000-0000-0000-0000-000000000001', role: 'User' };
+  const { url } = secureQuery('/rest/v1/EV_Chargers?select=*&retired_at=not.is.null', 'GET', user);
+  assert.equal(url.searchParams.get('retired_at'), 'is.null');
+  const connectors = secureQuery('/rest/v1/EV_ChargerConnectors?select=*', 'GET', user);
+  assert.equal(connectors.url.searchParams.get('retired_at'), null);
+});

@@ -65,6 +65,9 @@ export function secureQuery(rawPath, method, user) {
     params.set('select', 'value');
   }
   if (sharedTables.has(table) && !['GET','HEAD'].includes(method)) throw new AccessDenied('Shared data is read-only');
+  // The service role bypasses RLS: hide retired chargers here (see VIRTUAL_CHARGERS_RUNBOOK.md).
+  // Session history still embeds them, so past sessions keep their charger.
+  if (table === 'EV_Chargers') params.set('retired_at', 'is.null');
   // Range headers are not accepted: bound requests server-side.
   if (['GET','HEAD'].includes(method)) {
     const limit = Number(params.get('limit') || 100);
